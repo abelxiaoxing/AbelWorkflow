@@ -12,10 +12,12 @@ import {
   buildPiModelsConfig,
   configurePiApi,
   detectPiEffectiveModel,
+  getPiProcessInvocation,
   parsePiRpcEffectiveModel,
   persistPiConfiguration,
   readExistingPiConfiguration,
   resolveExistingPiApiConfig,
+  resolvePiApiTarget,
   runPiRpcCommand
 } from "../lib/providers/pi.mjs";
 
@@ -49,6 +51,63 @@ test("Pi API configuration warns and returns when Pi is missing or outdated", as
     ));
     assert.equal(warnings.length, 1);
     assert.match(warnings[0], expected);
+  }
+});
+
+test("Pi first-run configuration creates an immediately usable custom provider", async () => {
+  const root = await mkdtemp(join(tmpdir(), "abelworkflow-provider-pi-first-run-"));
+  const agentDir = join(root, ".pi", "agent");
+  const paths = {
+    homeDir: root,
+    piAgentDir: agentDir,
+    piAuthPath: join(agentDir, "auth.json"),
+    piModelsPath: join(agentDir, "models.json"),
+    piSettingsPath: join(agentDir, "settings.json")
+  };
+  const answers = [
+    "https://relay.example/v1",
+    "relay-model",
+    "relay-model"
+  ];
+  let linked = false;
+
+  try {
+    await configurePiApi(paths, async () => {
+      linked = true;
+    }, {
+      assertNotCancelled: () => {},
+      passwordOrExisting: async () => "relay-key",
+      required: () => () => undefined,
+      selectOrCancel: async () => "openai-completions"
+    }, {
+      getPiVersion: () => "0.80.0",
+      getPiEffectiveModel: () => null,
+      log: { info: () => {}, step: () => {}, warn: () => {} },
+      spinner: () => ({ start: () => {}, stop: () => {} }),
+      text: async (options) => {
+        const answer = answers.shift();
+        assert.equal(options.validate(answer), undefined);
+        return answer;
+      }
+    });
+
+    assert.equal(linked, true);
+    assert.deepEqual(JSON.parse(await readFile(paths.piAuthPath, "utf8")), {
+      gpt: { type: "api_key", key: "relay-key" }
+    });
+    assert.deepEqual(JSON.parse(await readFile(paths.piSettingsPath, "utf8")), {
+      defaultProvider: "gpt",
+      defaultModel: "relay-model",
+      defaultThinkingLevel: "high",
+      enableSkillCommands: true
+    });
+    const models = JSON.parse(await readFile(paths.piModelsPath, "utf8"));
+    assert.equal(models.providers.gpt.baseUrl, "https://relay.example/v1");
+    assert.equal(models.providers.gpt.api, "openai-completions");
+    assert.equal(models.providers.gpt.models[0].id, "relay-model");
+    assert.equal(Object.hasOwn(models.providers.gpt, "apiKey"), false);
+  } finally {
+    await rm(root, { recursive: true, force: true });
   }
 });
 
@@ -132,6 +191,131 @@ test("Pi rejects a saved default that is absent from the configured models", () 
     apiKey: "",
     modelIds: [],
     defaultModel: ""
+  });
+});
+
+test("Pi first-run target bootstraps the managed custom provider", () => {
+  assert.deepEqual(resolvePiApiTarget({}, {}, {}, null), {
+    bootstrap: true,
+    configuration: {
+      providerId: "gpt",
+      baseUrl: "https://api.openai.com/v1",
+      api: "openai-completions",
+      apiKey: "",
+      modelIds: [],
+      defaultModel: "gpt-5.5"
+    }
+  });
+});
+
+test("Pi probe failure never bootstraps a provider", () => {
+  assert.deepEqual(resolvePiApiTarget({}, {}, {}, undefined), {
+    bootstrap: false,
+    configuration: {
+      providerId: "",
+      baseUrl: "",
+      api: "",
+      apiKey: "",
+      modelIds: [],
+      defaultModel: ""
+    }
+  });
+});
+
+test("Pi no-model state reuses a valid saved custom default", () => {
+  const models = {
+    providers: {
+      relay: {
+        baseUrl: "https://relay.example/v1",
+        api: "openai-completions",
+        models: [{ id: "relay-model" }]
+      }
+    }
+  };
+  assert.deepEqual(resolvePiApiTarget(models, {
+    defaultProvider: "relay",
+    defaultModel: "relay-model"
+  }, {
+    relay: { type: "api_key", key: "relay-key" }
+  }, null), {
+    bootstrap: false,
+    configuration: {
+      providerId: "relay",
+      baseUrl: "https://relay.example/v1",
+      api: "openai-completions",
+      apiKey: "relay-key",
+      modelIds: ["relay-model"],
+      defaultModel: "relay-model"
+    }
+  });
+});
+
+test("Pi RPC parser normalizes the core placeholder to no model", () => {
+  assert.equal(parsePiRpcEffectiveModel(JSON.stringify({
+    type: "response",
+    command: "get_state",
+    success: true,
+    data: {
+      model: {
+        provider: "unknown",
+        id: "unknown",
+        api: "unknown",
+        baseUrl: ""
+      }
+    }
+  })), null);
+});
+
+test("Pi RPC runner stops immediately when state reports no model", async () => {
+  const payload = JSON.stringify({
+    type: "response",
+    command: "get_state",
+    success: true,
+    data: {
+      model: {
+        provider: "unknown",
+        id: "unknown",
+        api: "unknown",
+        baseUrl: ""
+      }
+    }
+  });
+  const child = new EventEmitter();
+  child.stdin = new PassThrough();
+  child.stdout = new PassThrough();
+  child.stderr = new PassThrough();
+  child.exitCode = null;
+  child.signalCode = null;
+  child.killed = false;
+  child.kill = () => {
+    child.killed = true;
+  };
+  child.unref = () => {};
+
+  const result = await runPiRpcCommand("pi", [], {
+    input: "ignored\n",
+    timeout: 50,
+    start: () => {
+      queueMicrotask(() => child.stdout.write(`${payload}\n`));
+      return child;
+    }
+  });
+
+  assert.equal(result.status, 0);
+  assert.equal(child.killed, true);
+});
+
+test("Pi process invocation uses cmd.exe without Node shell mode on Windows", () => {
+  assert.deepEqual(getPiProcessInvocation(["--version"], {
+    platform: "win32",
+    comspec: "C:\\Windows\\System32\\cmd.exe"
+  }), {
+    command: "C:\\Windows\\System32\\cmd.exe",
+    args: ["/d", "/c", "pi", "--version"]
+  });
+  assert.deepEqual(getPiProcessInvocation(["--version"], { platform: "linux" }), {
+    command: "pi",
+    args: ["--version"]
   });
 });
 

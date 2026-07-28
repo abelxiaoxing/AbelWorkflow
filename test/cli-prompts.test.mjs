@@ -171,7 +171,7 @@ test("provider text prompts use editable initial values and password prompts use
     "lib/providers/skills.mjs"
   ]) {
     const source = readFileSync(new URL(`../${relativePath}`, import.meta.url), "utf8");
-    const textPrompts = [...source.matchAll(/p\.text\(\{([\s\S]*?)\n\s+\}\);/gu)];
+    const textPrompts = [...source.matchAll(/\b(?:p\.)?text\(\{([\s\S]*?)\n\s+\}\);/gu)];
 
     assert.ok(textPrompts.length > 0, `${relativePath} must contain text prompts`);
     for (const [, options] of textPrompts) {
