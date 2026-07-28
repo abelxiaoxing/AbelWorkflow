@@ -11,7 +11,6 @@ import {
   getRuntimeDependencyInstallCommand,
   isPlaywrightChromiumInstalled,
   isTcpPortInUse,
-  resolveRuntimePaths,
   resolveSkillDirFromEntrypoint,
 } from "./runtime.js";
 
@@ -65,14 +64,6 @@ describe("resolveSkillDirFromEntrypoint", () => {
         pathToFileURL(join(skillDir, "dist", "scripts", "start.js")).href
       )
     ).toBe(skillDir);
-  });
-});
-
-describe("resolveRuntimePaths", () => {
-  it("does not reserve runtime state directories inside the installed skill", () => {
-    expect(resolveRuntimePaths("/opt/dev-browser")).toEqual({
-      skillDir: "/opt/dev-browser",
-    });
   });
 });
 

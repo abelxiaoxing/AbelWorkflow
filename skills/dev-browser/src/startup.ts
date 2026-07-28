@@ -1,10 +1,6 @@
 import { formatReadinessLines, type EntrypointArgs } from "./entrypoint.js";
 import type { RuntimeCommand } from "./runtime.js";
 
-export interface RuntimePaths {
-  skillDir: string;
-}
-
 interface StandaloneServer {
   port: number;
   wsEndpoint: string;
@@ -18,7 +14,6 @@ interface ExtensionServer {
 }
 
 export interface RunEntrypointDeps {
-  runtimePaths: RuntimePaths;
   serveStandalone: (options: {
     port: number;
     host: string;

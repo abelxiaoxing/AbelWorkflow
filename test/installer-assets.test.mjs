@@ -97,28 +97,37 @@ test("asset sync copies immutable templates and never manages user state", async
   });
 });
 
-test("dev-browser dist is managed while generated skill state stays excluded", async () => {
+test("dev-browser deploys only its published runtime files", async () => {
   await withFixture(async ({ paths }) => {
-    const entrypoint = "skills/dev-browser/dist/scripts/start.js";
+    const included = [
+      "skills/dev-browser/SKILL.md",
+      "skills/dev-browser/dist/scripts/start.js",
+      "skills/dev-browser/package-lock.json",
+      "skills/dev-browser/package.json",
+      "skills/dev-browser/references/commands.md"
+    ];
     const excluded = [
       "skills/example/dist/cache.js",
       "skills/dev-browser/profiles/session.json",
-      "skills/dev-browser/tmp/script.mjs"
+      "skills/dev-browser/scripts/start.ts",
+      "skills/dev-browser/src/index.ts",
+      "skills/dev-browser/src/index.test.ts",
+      "skills/dev-browser/tmp/script.mjs",
+      "skills/dev-browser/tsconfig.json",
+      "skills/dev-browser/vitest.config.ts"
     ];
-    await writeFixtureFile(paths.packageRoot, entrypoint, "export {};\n");
-    for (const relativePath of excluded) {
-      await writeFixtureFile(paths.packageRoot, relativePath, "excluded\n");
+    for (const relativePath of [...included, ...excluded]) {
+      await writeFixtureFile(paths.packageRoot, relativePath, "fixture\n");
     }
 
     const result = await syncManagedFiles({
       paths
-      });
+    });
 
-    assert.equal(
-      await readFile(join(paths.agentsDir, entrypoint), "utf8"),
-      "export {};\n"
-    );
-    assert.match(result.managedFiles[entrypoint], /^[a-f0-9]{64}$/u);
+    for (const relativePath of included) {
+      assert.equal(await readFile(join(paths.agentsDir, relativePath), "utf8"), "fixture\n");
+      assert.match(result.managedFiles[relativePath], /^[a-f0-9]{64}$/u);
+    }
     for (const relativePath of excluded) {
       await assert.rejects(
         readFile(join(paths.agentsDir, relativePath)),

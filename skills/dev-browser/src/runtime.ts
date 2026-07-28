@@ -107,10 +107,6 @@ export function getInvalidRuntimeDependencies({
   );
 }
 
-export function resolveRuntimePaths(skillDir: string) {
-  return { skillDir };
-}
-
 export function resolveImportMetaDir(moduleUrl: string): string {
   return dirname(fileURLToPath(moduleUrl));
 }

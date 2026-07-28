@@ -1,5 +1,9 @@
-import * as fixtures from "./cli-characterization-fixtures.mjs";
-Object.assign(globalThis, fixtures);
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  buildDefaultClaudeSettings,
+  mergeClaudeSettingsWithDefaults
+} from "../lib/providers/claude.mjs";
 
 test("Claude defaults stay free of MCP permissions and TLS overrides", () => {
   const settings = buildDefaultClaudeSettings();

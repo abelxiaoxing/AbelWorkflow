@@ -1,5 +1,42 @@
-import * as fixtures from "./cli-characterization-fixtures.mjs";
-Object.assign(globalThis, fixtures);
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import {
+  cpSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+
+const repoRoot = new URL("../", import.meta.url);
+
+function mkdtempAgentsHome() {
+  return mkdtempSync(join(tmpdir(), "abelworkflow-source-"));
+}
+
+function copySourceInstallFixture(agentsDir) {
+  mkdirSync(agentsDir, { recursive: true });
+  for (const entry of [
+    "bin",
+    "lib",
+    "skills",
+    "extensions",
+    "AGENTS.md",
+    "README.md",
+    "package.json",
+    ".gitignore"
+  ]) {
+    cpSync(new URL(entry, repoRoot), join(agentsDir, entry), { recursive: true });
+  }
+  symlinkSync(new URL("node_modules", repoRoot), join(agentsDir, "node_modules"), "dir");
+}
 
 test("package-root install copies Pi extensions into agents dir and links them", () => {
   const homeDir = mkdtempAgentsHome();

@@ -12,7 +12,6 @@ import {
   isPlaywrightChromiumInstalled,
   isTcpPortInUse,
   resolveSkillDirFromEntrypoint,
-  resolveRuntimePaths,
   shouldUseShellForPackageCommands,
 } from "../src/runtime.js";
 import {
@@ -21,7 +20,7 @@ import {
   runEntrypoint,
 } from "../src/startup.js";
 
-const runtimePaths = resolveRuntimePaths(resolveSkillDirFromEntrypoint(import.meta.url));
+const skillDir = resolveSkillDirFromEntrypoint(import.meta.url);
 const useShell = shouldUseShellForPackageCommands(process.platform);
 const require = createRequire(import.meta.url);
 
@@ -30,7 +29,6 @@ async function main() {
   await ensureSkillDependencies();
 
   await runEntrypoint(args, {
-    runtimePaths,
     serveStandalone: async (options) => {
       const { serve } = await import("../src/index.js");
       return serve(options);
@@ -57,7 +55,7 @@ async function main() {
             findExecutable: (name) => registry.findExecutable(name),
             exists: existsSync,
           }),
-        installCommand: getPlaywrightInstallCommand({ skillDir: runtimePaths.skillDir }),
+        installCommand: getPlaywrightInstallCommand({ skillDir }),
         runCommand,
         log: (line) => console.log(line),
       });
@@ -89,10 +87,10 @@ async function main() {
 
 async function ensureSkillDependencies() {
   const packageLock = JSON.parse(
-    readFileSync(join(runtimePaths.skillDir, "package-lock.json"), "utf8")
+    readFileSync(join(skillDir, "package-lock.json"), "utf8")
   );
   const invalidDependencies = getInvalidRuntimeDependencies({
-    skillDir: runtimePaths.skillDir,
+    skillDir,
     lockedDependencies: getLockedRuntimeDependencies(packageLock),
     readPackageVersion: (path) => {
       try {
@@ -115,7 +113,7 @@ async function ensureSkillDependencies() {
 async function runCommand(command: string, args: string[]) {
   await new Promise<void>((resolve, reject) => {
     const child = spawn(command, args, {
-      cwd: runtimePaths.skillDir,
+      cwd: skillDir,
       stdio: "inherit",
       shell: useShell && command === "npm",
       windowsHide: useShell && command === "npm",

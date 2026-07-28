@@ -1,5 +1,12 @@
-import * as fixtures from "./cli-characterization-fixtures.mjs";
-Object.assign(globalThis, fixtures);
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import {
+  buildPiAuthConfig,
+  buildPiModelsConfig,
+  buildPiSettingsConfig,
+  resolveExistingPiApiConfig
+} from "../lib/providers/pi.mjs";
 
 test("Pi current-provider config builder preserves existing model overrides and settings defaults", () => {
   const existing = {

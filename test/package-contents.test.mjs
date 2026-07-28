@@ -104,6 +104,7 @@ test("npm pack contains required runtime files and excludes development or user 
     path.endsWith(".pyc") ||
     path.endsWith("/.env") ||
     path.endsWith("/bun.lock") ||
+    path.endsWith(".map") ||
     path.startsWith("skills/dev-browser/src/") ||
     path.startsWith("skills/dev-browser/scripts/") ||
     path.endsWith(".test.ts") ||

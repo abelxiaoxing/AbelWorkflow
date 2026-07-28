@@ -1,5 +1,13 @@
-import * as fixtures from "./cli-characterization-fixtures.mjs";
-Object.assign(globalThis, fixtures);
+import assert from "node:assert/strict";
+import test from "node:test";
+import { stripJsonComments } from "../lib/config/jsonc.mjs";
+import {
+  getPiApiPromptOptions,
+  inferPiApiFromBaseUrl,
+  normalizeOpenAiBaseUrl,
+  parsePiModelIds,
+  resolveExistingPiApiConfig
+} from "../lib/providers/pi.mjs";
 
 test("parsePiModelIds normalizes comma and newline separated model ids", () => {
   assert.deepEqual(parsePiModelIds(" gpt-5.5,\ngpt-5.3-codex-spark,,gpt-5.5 "), [

@@ -1,5 +1,30 @@
-import * as fixtures from "./cli-characterization-fixtures.mjs";
-Object.assign(globalThis, fixtures);
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import {
+  assertNotCancelled,
+  buildCliToolMenuDescriptors,
+  CancelledError,
+  confirmOrCancel,
+  interactiveMenuDefaultValue,
+  interactiveMenuDescriptors,
+  passwordPromptOptions,
+  required,
+  requiredUnlessExisting,
+  resolvePasswordValue,
+  selectOrCancel
+} from "../lib/cli/prompts.mjs";
+
+const expectedMenuDescriptors = [
+  { value: "full-init", label: "完整初始化", hint: "同步 + 安装 + 配置", group: "main" },
+  { value: "install", label: "仅同步工作流", group: "main" },
+  { value: "grok-search", label: "配置 grok-search", hint: "技能", group: "skill" },
+  { value: "context7", label: "配置 context7-auto-research", hint: "技能", group: "skill" },
+  { value: "pi-cli", label: "配置/安装 Pi", hint: "CLI", group: "cli" },
+  { value: "codex-cli", label: "配置/安装 Codex", hint: "CLI", group: "cli" },
+  { value: "claude-cli", label: "配置/安装 Claude Code", hint: "CLI", group: "cli" },
+  { value: "exit", label: "退出", group: "exit" }
+];
 
 test("interactive menu descriptors keep order, uniqueness, default membership, and display closure", () => {
   assert.deepEqual(interactiveMenuDescriptors, expectedMenuDescriptors);
@@ -98,16 +123,6 @@ test("CancelledError has correct properties", () => {
 
   const custom = new CancelledError("自定义消息");
   assert.equal(custom.message, "自定义消息");
-});
-
-test("assertNotCancelled throws CancelledError when isCancel returns true", () => {
-  // ESM 命名空间只读，无法可靠 mock p.isCancel；
-  // 真实取消路径（Ctrl+C → p.isCancel → CancelledError）由集成测试覆盖。
-  // 此处作为降级保护，验证 CancelledError 可被正确抛出并捕获。
-  assert.throws(
-    () => { throw new CancelledError(); },
-    (err) => err instanceof CancelledError && err.message === "用户取消"
-  );
 });
 
 test("interactive menu descriptors are grouped in correct order", () => {

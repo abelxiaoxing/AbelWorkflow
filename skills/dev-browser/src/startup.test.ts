@@ -197,9 +197,6 @@ describe("runEntrypoint shutdown lifecycle", () => {
         headless: true,
       },
       {
-        runtimePaths: {
-          skillDir: "/skill",
-        },
         serveStandalone: async () => {
           order.push("serve");
           return { port: 9222, wsEndpoint: "ws://browser.test/cdp", stop };
@@ -248,9 +245,6 @@ describe("runEntrypoint shutdown lifecycle", () => {
         headless: true,
       },
       {
-        runtimePaths: {
-          skillDir: "/skill",
-        },
         serveStandalone: () => {
           markServeStarted();
           return pendingServer;

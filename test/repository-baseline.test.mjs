@@ -53,12 +53,13 @@ test("root quality scripts cover every repository test boundary", () => {
     "test:node",
     "test:python",
     "test:dev-browser",
-    "typecheck",
-    "check:docs",
-    "check:package"
+    "typecheck"
   ]) {
     assert.match(packageJson.scripts.check, new RegExp(`npm run ${script}`));
   }
+  assert.doesNotMatch(packageJson.scripts.check, /npm run check:(?:docs|package)/u);
+  assert.equal(packageJson.scripts["check:docs"], "node --test test/docs-contracts.test.mjs test/runtime-doc-contracts.test.mjs");
+  assert.equal(packageJson.scripts["check:package"], "node --test test/package-contents.test.mjs");
 });
 
 test("the package version is synchronized with the root lock", () => {

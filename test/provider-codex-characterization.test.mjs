@@ -1,5 +1,9 @@
-import * as fixtures from "./cli-characterization-fixtures.mjs";
-Object.assign(globalThis, fixtures);
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  mergeCodexAuthData,
+  resolveExistingCodexApiConfig
+} from "../lib/providers/codex.mjs";
 
 test("mergeCodexAuthData preserves unowned auth data and replaces managed auth keys", () => {
   const authCases = [
@@ -79,4 +83,3 @@ env_key = "CUSTOM_API_KEY"
     apiKey: "personal-secret"
   });
 });
-

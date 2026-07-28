@@ -1,5 +1,20 @@
-import * as fixtures from "./cli-characterization-fixtures.mjs";
-Object.assign(globalThis, fixtures);
+import assert from "node:assert/strict";
+import test from "node:test";
+import { assertInteractiveMenuSupported, parseArgs } from "../lib/cli/args.mjs";
+
+const defaultAgentsDir = "/home/test/.agents";
+const resolvePath = (value) => `/resolved/${value.replace(/^\/+/, "")}`;
+
+function assertParse(argv, expected) {
+  assert.deepEqual(parseArgs(argv, { defaultAgentsDir, resolvePath }), expected);
+}
+
+function assertParseError(argv, expectedMessage) {
+  assert.throws(
+    () => parseArgs(argv, { defaultAgentsDir, resolvePath }),
+    (error) => error instanceof Error && error.message === expectedMessage
+  );
+}
 
 test("parseArgs normalizes command aliases and help routing", () => {
   const cases = [
@@ -9,7 +24,6 @@ test("parseArgs normalizes command aliases and help routing", () => {
         agentsDir: defaultAgentsDir,
         force: false,
         relinkOnly: false,
-        nonInteractive: false,
         command: "menu"
       }
     },
@@ -19,7 +33,6 @@ test("parseArgs normalizes command aliases and help routing", () => {
         agentsDir: defaultAgentsDir,
         force: false,
         relinkOnly: false,
-        nonInteractive: false,
         command: "menu"
       }
     },
@@ -29,7 +42,6 @@ test("parseArgs normalizes command aliases and help routing", () => {
         agentsDir: defaultAgentsDir,
         force: false,
         relinkOnly: false,
-        nonInteractive: false,
         command: "menu"
       }
     },
@@ -39,7 +51,6 @@ test("parseArgs normalizes command aliases and help routing", () => {
         agentsDir: defaultAgentsDir,
         force: false,
         relinkOnly: false,
-        nonInteractive: false,
         command: "install"
       }
     },
@@ -49,7 +60,6 @@ test("parseArgs normalizes command aliases and help routing", () => {
         agentsDir: defaultAgentsDir,
         force: false,
         relinkOnly: false,
-        nonInteractive: false,
         command: "install"
       }
     },
@@ -59,7 +69,6 @@ test("parseArgs normalizes command aliases and help routing", () => {
         agentsDir: defaultAgentsDir,
         force: false,
         relinkOnly: false,
-        nonInteractive: false,
         command: "help"
       }
     },
@@ -69,7 +78,6 @@ test("parseArgs normalizes command aliases and help routing", () => {
         agentsDir: defaultAgentsDir,
         force: false,
         relinkOnly: false,
-        nonInteractive: false,
         command: "help"
       }
     },
@@ -79,7 +87,6 @@ test("parseArgs normalizes command aliases and help routing", () => {
         agentsDir: defaultAgentsDir,
         force: false,
         relinkOnly: false,
-        nonInteractive: false,
         command: "help"
       }
     },
@@ -89,7 +96,6 @@ test("parseArgs normalizes command aliases and help routing", () => {
         agentsDir: "/resolved/custom/path",
         force: true,
         relinkOnly: true,
-        nonInteractive: false,
         command: "install"
       }
     },
@@ -99,7 +105,6 @@ test("parseArgs normalizes command aliases and help routing", () => {
         agentsDir: "/resolved/custom/path",
         force: true,
         relinkOnly: true,
-        nonInteractive: false,
         command: "install"
       }
     }
@@ -139,7 +144,7 @@ test("parseArgs gates install-only options outside install command", () => {
 });
 
 test("parseArgs rejects unknown tokens and extra positional arguments", () => {
-  const unknownFlagCases = ["--unknown", "-x", "--verbose"];
+  const unknownFlagCases = ["--unknown", "-x", "--verbose", "--non-interactive"];
   for (const token of unknownFlagCases) {
     assertParseError([token], `Unknown argument: ${token}`);
   }
@@ -176,7 +181,7 @@ test("assertInteractiveMenuSupported enforces TTY only for menu command", () => 
 
   for (const command of commands) {
     for (const ttyState of ttyStates) {
-      const act = () => assertInteractiveMenuSupported({ command, ...ttyState, nonInteractive: false });
+      const act = () => assertInteractiveMenuSupported({ command, ...ttyState });
       if (command === "menu" && ttyState.shouldThrow) {
         assert.throws(
           act,
@@ -188,31 +193,4 @@ test("assertInteractiveMenuSupported enforces TTY only for menu command", () => 
       assert.doesNotThrow(act);
     }
   }
-
-  assert.throws(
-    () => assertInteractiveMenuSupported({ command: "menu", inputIsTTY: true, outputIsTTY: true, nonInteractive: true }),
-    (error) => error instanceof Error
-      && error.message === "非交互模式已启用；请显式使用 `npx abelworkflow install` 进行安装"
-  );
 });
-
-test("parseArgs supports --non-interactive flag", () => {
-  assert.deepEqual(parseArgs(["--non-interactive"], { defaultAgentsDir, resolvePath, env: {} }), {
-    agentsDir: defaultAgentsDir,
-    force: false,
-    relinkOnly: false,
-    nonInteractive: true,
-    command: "menu"
-  });
-});
-
-test("parseArgs auto-enables nonInteractive when CI environment is set", () => {
-  assert.deepEqual(parseArgs([], { defaultAgentsDir, resolvePath, env: { CI: "true" } }), {
-    agentsDir: defaultAgentsDir,
-    force: false,
-    relinkOnly: false,
-    nonInteractive: true,
-    command: "menu"
-  });
-});
-

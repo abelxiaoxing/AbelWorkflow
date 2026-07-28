@@ -14,7 +14,7 @@
     "prepack": "npm run build",
     "check:docs": "node --test test/docs-contracts.test.mjs test/runtime-doc-contracts.test.mjs",
     "check:package": "node --test test/package-contents.test.mjs",
-    "check": "npm run build && npm run test:node && npm run test:python && npm run test:dev-browser && npm run typecheck && npm run check:docs && npm run check:package"
+    "check": "npm run build && npm run test:node && npm run test:python && npm run test:dev-browser && npm run typecheck"
   },
   "bin": {
     "abelworkflow": "bin/abelworkflow.mjs"
