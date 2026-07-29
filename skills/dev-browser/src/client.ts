@@ -1,4 +1,10 @@
-import { chromium, type Browser, type Page, type ElementHandle } from "playwright";
+import {
+  chromium,
+  type Browser,
+  type ElementHandle,
+  type Page,
+  type Request,
+} from "playwright";
 import type {
   GetPageRequest,
   GetPageResponse,
@@ -39,7 +45,6 @@ export interface WaitForPageLoadResult {
 
 interface PageLoadState {
   documentReadyState: string;
-  documentLoading: boolean;
   pendingRequests: PendingRequest[];
 }
 
@@ -49,12 +54,46 @@ interface PendingRequest {
   resourceType: string;
 }
 
+interface TrackedRequest {
+  url: string;
+  resourceType: string;
+  startedAt: number;
+}
+
+const IGNORED_REQUEST_PATTERNS = [
+  "doubleclick.net",
+  "googlesyndication.com",
+  "googletagmanager.com",
+  "google-analytics.com",
+  "facebook.net",
+  "connect.facebook.net",
+  "analytics",
+  "/ads/",
+  "tracking",
+  "pixel",
+  "hotjar.com",
+  "clarity.ms",
+  "mixpanel.com",
+  "segment.com",
+  "newrelic.com",
+  "nr-data.net",
+  "/tracker/",
+  "/collector/",
+  "/beacon/",
+  "/telemetry/",
+  "/log/",
+  "/events/",
+  "/track.",
+  "/metrics/",
+];
+const NON_CRITICAL_RESOURCE_TYPES = ["img", "image", "icon", "font"];
+
 /**
- * Wait for a page to finish loading using document.readyState and performance API.
+ * Wait for a page to finish loading using document.readyState and Playwright request events.
  *
  * Uses browser-use's approach of:
  * - Checking document.readyState for 'complete'
- * - Monitoring pending network requests via Performance API
+ * - Monitoring pending network requests via Playwright
  * - Filtering out ads, tracking, and non-critical resources
  * - Graceful timeout handling (continues even if timeout reached)
  */
@@ -71,139 +110,108 @@ export async function waitForPageLoad(
 
   const startTime = Date.now();
   let lastState: PageLoadState | null = null;
+  const requests = new Map<Request, TrackedRequest>();
+  const trackRequest = (request: Request, startedAt = Date.now()) => {
+    requests.set(request, {
+      url: request.url(),
+      resourceType: request.resourceType(),
+      startedAt,
+    });
+  };
+  const onRequest = (request: Request) => trackRequest(request);
+  const onRequestDone = (request: Request) => requests.delete(request);
+  page.on("request", onRequest);
+  page.on("requestfinished", onRequestDone);
+  page.on("requestfailed", onRequestDone);
 
-  // Wait minimum time first
-  if (minimumWait > 0) {
-    await new Promise((resolve) => setTimeout(resolve, minimumWait));
-  }
-
-  // Poll until ready or timeout
-  while (Date.now() - startTime < timeout) {
-    try {
-      lastState = await getPageLoadState(page);
-
-      // Check if document is complete
-      const documentReady = lastState.documentReadyState === "complete";
-
-      // Check if network is idle (no pending critical requests)
-      const networkIdle = !waitForNetworkIdle || lastState.pendingRequests.length === 0;
-
-      if (documentReady && networkIdle) {
-        return {
-          success: true,
-          readyState: lastState.documentReadyState,
-          pendingRequests: lastState.pendingRequests.length,
-          waitTimeMs: Date.now() - startTime,
-          timedOut: false,
-        };
+  try {
+    for (const request of await page.requests().catch(() => [])) {
+      const timing = request.timing();
+      if (request.failure() === null && timing.responseEnd === -1) {
+        trackRequest(request, timing.startTime);
       }
-    } catch {
-      // Page may be navigating, continue polling
     }
 
-    await new Promise((resolve) => setTimeout(resolve, pollInterval));
-  }
+    // Wait minimum time first
+    if (minimumWait > 0) {
+      await new Promise((resolve) => setTimeout(resolve, minimumWait));
+    }
 
-  // Timeout reached - return current state
-  return {
-    success: false,
-    readyState: lastState?.documentReadyState ?? "unknown",
-    pendingRequests: lastState?.pendingRequests.length ?? 0,
-    waitTimeMs: Date.now() - startTime,
-    timedOut: true,
-  };
+    // Poll until ready or timeout
+    while (Date.now() - startTime < timeout) {
+      try {
+        lastState = await getPageLoadState(page, requests);
+
+        // Check if document is complete
+        const documentReady = lastState.documentReadyState === "complete";
+
+        // Check if network is idle (no pending critical requests)
+        const networkIdle = !waitForNetworkIdle || lastState.pendingRequests.length === 0;
+
+        if (documentReady && networkIdle) {
+          return {
+            success: true,
+            readyState: lastState.documentReadyState,
+            pendingRequests: lastState.pendingRequests.length,
+            waitTimeMs: Date.now() - startTime,
+            timedOut: false,
+          };
+        }
+      } catch {
+        // Page may be navigating, continue polling
+      }
+
+      await new Promise((resolve) => setTimeout(resolve, pollInterval));
+    }
+
+    // Timeout reached - return current state
+    return {
+      success: false,
+      readyState: lastState?.documentReadyState ?? "unknown",
+      pendingRequests: getPendingRequests(requests).length,
+      waitTimeMs: Date.now() - startTime,
+      timedOut: true,
+    };
+  } finally {
+    page.off("request", onRequest);
+    page.off("requestfinished", onRequestDone);
+    page.off("requestfailed", onRequestDone);
+  }
 }
 
-/**
- * Get the current page load state including document ready state and pending requests.
- * Filters out ads, tracking, and non-critical resources that shouldn't block loading.
- */
-async function getPageLoadState(page: Page): Promise<PageLoadState> {
-  const result = await page.evaluate(() => {
+async function getPageLoadState(
+  page: Page,
+  requests: Map<Request, TrackedRequest>
+): Promise<PageLoadState> {
+  const documentReadyState = await page.evaluate(() => {
     // Access browser globals via globalThis for TypeScript compatibility
     /* eslint-disable @typescript-eslint/no-explicit-any */
-    const g = globalThis as { document?: any; performance?: any };
+    const g = globalThis as { document?: any };
     /* eslint-enable @typescript-eslint/no-explicit-any */
-    const perf = g.performance!;
-    const doc = g.document!;
-
-    const now = perf.now();
-    const resources = perf.getEntriesByType("resource");
-    const pending: Array<{ url: string; loadingDurationMs: number; resourceType: string }> = [];
-
-    // Common ad/tracking domains and patterns to filter out
-    const adPatterns = [
-      "doubleclick.net",
-      "googlesyndication.com",
-      "googletagmanager.com",
-      "google-analytics.com",
-      "facebook.net",
-      "connect.facebook.net",
-      "analytics",
-      "ads",
-      "tracking",
-      "pixel",
-      "hotjar.com",
-      "clarity.ms",
-      "mixpanel.com",
-      "segment.com",
-      "newrelic.com",
-      "nr-data.net",
-      "/tracker/",
-      "/collector/",
-      "/beacon/",
-      "/telemetry/",
-      "/log/",
-      "/events/",
-      "/track.",
-      "/metrics/",
-    ];
-
-    // Non-critical resource types
-    const nonCriticalTypes = ["img", "image", "icon", "font"];
-
-    for (const entry of resources) {
-      // Resources with responseEnd === 0 are still loading
-      if (entry.responseEnd === 0) {
-        const url = entry.name;
-
-        // Filter out ads and tracking
-        const isAd = adPatterns.some((pattern) => url.includes(pattern));
-        if (isAd) continue;
-
-        // Filter out data: URLs and very long URLs
-        if (url.startsWith("data:") || url.length > 500) continue;
-
-        const loadingDuration = now - entry.startTime;
-
-        // Skip requests loading > 10 seconds (likely stuck/polling)
-        if (loadingDuration > 10000) continue;
-
-        const resourceType = entry.initiatorType || "unknown";
-
-        // Filter out non-critical resources loading > 3 seconds
-        if (nonCriticalTypes.includes(resourceType) && loadingDuration > 3000) continue;
-
-        // Filter out image URLs even if type is unknown
-        const isImageUrl = /\.(jpg|jpeg|png|gif|webp|svg|ico)(\?|$)/i.test(url);
-        if (isImageUrl && loadingDuration > 3000) continue;
-
-        pending.push({
-          url,
-          loadingDurationMs: Math.round(loadingDuration),
-          resourceType,
-        });
-      }
-    }
-
-    return {
-      documentReadyState: doc.readyState,
-      documentLoading: doc.readyState !== "complete",
-      pendingRequests: pending,
-    };
+    return g.document!.readyState as string;
   });
 
-  return result;
+  return { documentReadyState, pendingRequests: getPendingRequests(requests) };
+}
+
+function getPendingRequests(
+  requests: Map<Request, TrackedRequest>
+): PendingRequest[] {
+  const now = Date.now();
+  return [...requests.values()].flatMap(({ url, resourceType, startedAt }) => {
+    const loadingDurationMs = now - startedAt;
+    if (shouldIgnoreRequest(url, resourceType, loadingDurationMs)) return [];
+    return [{ url, resourceType, loadingDurationMs }];
+  });
+}
+
+function shouldIgnoreRequest(url: string, resourceType: string, loadingDurationMs: number) {
+  if (IGNORED_REQUEST_PATTERNS.some((pattern) => url.includes(pattern))) return true;
+  if (url.startsWith("data:") || url.length > 500) return true;
+  if (NON_CRITICAL_RESOURCE_TYPES.includes(resourceType) && loadingDurationMs > 3000) {
+    return true;
+  }
+  return /\.(jpg|jpeg|png|gif|webp|svg|ico)(\?|$)/i.test(url) && loadingDurationMs > 3000;
 }
 
 /** Server mode information */
@@ -282,6 +290,7 @@ export async function findPageByTargetId<TPage>(
 }
 
 export async function connect(serverUrl = "http://localhost:9222"): Promise<DevBrowserClient> {
+  const normalizedServerUrl = serverUrl.replace(/\/+$/, "");
   let browser: Browser | null = null;
   let connectingPromise: Promise<Browser> | null = null;
 
@@ -299,7 +308,7 @@ export async function connect(serverUrl = "http://localhost:9222"): Promise<DevB
     // Start new connection with mutex
     connectingPromise = (async () => {
       try {
-        const { wsEndpoint } = await fetchServerInfo(serverUrl);
+        const { wsEndpoint } = await fetchServerInfo(normalizedServerUrl);
 
         // Connect to the browser via CDP
         browser = await chromium.connectOverCDP(wsEndpoint);
@@ -315,7 +324,7 @@ export async function connect(serverUrl = "http://localhost:9222"): Promise<DevB
   // Helper to get a page by name (used by multiple methods)
   async function getPage(name: string, options?: PageOptions): Promise<Page> {
     // Request the page from server (creates if doesn't exist)
-    const res = await fetch(`${serverUrl}/pages`, {
+    const res = await fetch(`${normalizedServerUrl}/pages`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ name, viewport: options?.viewport } satisfies GetPageRequest),
@@ -343,13 +352,13 @@ export async function connect(serverUrl = "http://localhost:9222"): Promise<DevB
     page: getPage,
 
     async list(): Promise<string[]> {
-      const res = await fetch(`${serverUrl}/pages`);
+      const res = await fetch(`${normalizedServerUrl}/pages`);
       const data = (await res.json()) as ListPagesResponse;
       return data.pages;
     },
 
     async close(name: string): Promise<void> {
-      const res = await fetch(`${serverUrl}/pages/${encodeURIComponent(name)}`, {
+      const res = await fetch(`${normalizedServerUrl}/pages/${encodeURIComponent(name)}`, {
         method: "DELETE",
       });
 
@@ -420,7 +429,7 @@ export async function connect(serverUrl = "http://localhost:9222"): Promise<DevB
     },
 
     async getServerInfo(): Promise<ServerInfo> {
-      return fetchServerInfo(serverUrl);
+      return fetchServerInfo(normalizedServerUrl);
     },
   };
 }
@@ -438,7 +447,7 @@ function parseServerInfo(value: unknown): ServerInfo {
     typeof value === "object" && value !== null
       ? (value as Record<string, unknown>)
       : {};
-  const mode = Object.hasOwn(info, "mode") ? info.mode : "standalone";
+  const mode = info.mode;
   if (mode !== "standalone" && mode !== "extension") {
     throw new Error(
       `Invalid dev-browser server mode: expected "standalone" or "extension", received ${JSON.stringify(mode)}`

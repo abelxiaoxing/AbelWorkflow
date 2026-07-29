@@ -96,6 +96,7 @@ test("requiredUnlessExisting respects existing value and rejects empty input whe
   assert.equal(noExisting(" "), "自定义错误");
   assert.equal(noExisting(undefined), "自定义错误");
   assert.equal(noExisting(null), "自定义错误");
+  assert.equal(noExisting("-"), "自定义错误");
   assert.equal(noExisting("valid"), undefined);
 
   const withExisting = requiredUnlessExisting("existing", "自定义错误");
@@ -103,6 +104,7 @@ test("requiredUnlessExisting respects existing value and rejects empty input whe
   assert.equal(withExisting(" "), undefined);
   assert.equal(withExisting(undefined), undefined);
   assert.equal(withExisting(null), undefined);
+  assert.equal(withExisting("-"), "自定义错误");
   assert.equal(withExisting("valid"), undefined);
 });
 
@@ -167,7 +169,7 @@ test("password prompts preserve configured secrets without exposing them as opti
   const configured = passwordPromptOptions("API Key", "sk-secret", validate);
 
   assert.deepEqual(configured, {
-    message: "API Key（已配置，直接回车保留；输入 - 清除）",
+    message: "API Key（已配置，直接回车保留）",
     mask: "*",
     validate
   });

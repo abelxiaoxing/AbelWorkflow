@@ -25,7 +25,7 @@ def load_dotenv() -> bool:
                 if not key or key in seen_keys:
                     continue
                 seen_keys.add(key)
-                if not os.environ.get(key):
+                if key not in os.environ:
                     os.environ[key] = value
         return True
     except IOError:

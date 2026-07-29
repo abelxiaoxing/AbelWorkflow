@@ -14,7 +14,7 @@ tags: [openspec, init, setup]
 **Steps**
 1. Detect OS and adapt command style (Unix/PowerShell).
 2. Verify `openspec` availability via `openspec --version`.
-3. If missing, `npm install -g @fission-ai/openspec@latest`, then re-check version.
+3. If missing, stop and report `npm install -g @fission-ai/openspec` as manual remediation; do not run it automatically.
 4. Run `openspec init` (or `openspec update` for existing projects).
 5. Verify required skills:
    - Skills: `/dev-browser` `/context7-auto-research` `/grok-search`

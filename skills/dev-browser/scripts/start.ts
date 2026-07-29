@@ -1,27 +1,23 @@
 import { existsSync, readFileSync } from "node:fs";
-import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 
 import { formatHttpUrl, parseEntrypointArgs, resolveHostForProbe } from "../src/entrypoint.js";
 import {
+  assertRuntimeDependenciesAvailable,
   getInvalidRuntimeDependencies,
   getLockedRuntimeDependencies,
-  getPlaywrightInstallCommand,
-  getRuntimeDependencyInstallCommand,
   isPlaywrightChromiumInstalled,
   isTcpPortInUse,
   resolveSkillDirFromEntrypoint,
-  shouldUseShellForPackageCommands,
 } from "../src/runtime.js";
 import {
-  ensurePlaywrightChromium,
+  assertPlaywrightChromiumAvailable,
   preflightStandaloneStartup,
   runEntrypoint,
 } from "../src/startup.js";
 
 const skillDir = resolveSkillDirFromEntrypoint(import.meta.url);
-const useShell = shouldUseShellForPackageCommands(process.platform);
 const require = createRequire(import.meta.url);
 
 async function main() {
@@ -48,16 +44,13 @@ async function main() {
             | undefined;
         };
       };
-      await ensurePlaywrightChromium({
+      await assertPlaywrightChromiumAvailable({
         isInstalled: () =>
           isPlaywrightChromiumInstalled({
             headless: args.headless,
             findExecutable: (name) => registry.findExecutable(name),
             exists: existsSync,
           }),
-        installCommand: getPlaywrightInstallCommand({ skillDir }),
-        runCommand,
-        log: (line) => console.log(line),
       });
     },
     preflightStandalone: () =>
@@ -102,30 +95,8 @@ async function ensureSkillDependencies() {
     },
   });
 
-  if (invalidDependencies.length === 0) return;
-
-  console.log("dev-browser dependencies missing or out of date. Installing local packages...");
-  const installCommand = getRuntimeDependencyInstallCommand();
-  await runCommand(installCommand.command, installCommand.args);
-  console.log("dev-browser dependencies installed.");
-}
-
-async function runCommand(command: string, args: string[]) {
-  await new Promise<void>((resolve, reject) => {
-    const child = spawn(command, args, {
-      cwd: skillDir,
-      stdio: "inherit",
-      shell: useShell && command === "npm",
-      windowsHide: useShell && command === "npm",
-    });
-    child.on("error", reject);
-    child.on("close", (code) => {
-      if (code === 0) {
-        resolve();
-        return;
-      }
-      reject(new Error(`${command} ${args.join(" ")} exited with code ${code}`));
-    });
+  assertRuntimeDependenciesAvailable({
+    invalidDependencies,
   });
 }
 

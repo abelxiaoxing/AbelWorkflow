@@ -6,19 +6,10 @@ import test from "node:test";
 
 import {
   buildClaudeApiSettings,
-  buildDefaultClaudeSettings,
   persistClaudeConfiguration
 } from "../lib/providers/claude.mjs";
 
-test("Claude defaults to bypassPermissions YOLO mode and does not inject a default timeout", () => {
-  const settings = buildDefaultClaudeSettings();
-
-  assert.equal(settings.permissions.defaultMode, "bypassPermissions");
-  assert.deepEqual(settings.permissions.allow, []);
-  assert.equal(Object.hasOwn(settings.env, "API_TIMEOUT_MS"), false);
-});
-
-test("Claude API update preserves unknown env, deny, hooks, timeout, and settings fields", () => {
+test("Claude API update preserves unrelated values and removes a competing auth token", () => {
   const current = {
     unknown: { keep: true },
     permissions: { allow: ["CustomPermission"], deny: ["CustomDeny"] },
@@ -26,19 +17,21 @@ test("Claude API update preserves unknown env, deny, hooks, timeout, and setting
     env: {
       API_TIMEOUT_MS: "7654321",
       HTTPS_PROXY: "http://127.0.0.1:7890",
-      CUSTOM_ENV: "keep"
+      CUSTOM_ENV: "keep",
+      ANTHROPIC_AUTH_TOKEN: "keep-token",
+      ANTHROPIC_DEFAULT_OPUS_MODEL: "opus-route",
+      ANTHROPIC_DEFAULT_SONNET_MODEL: "sonnet-route",
+      ANTHROPIC_DEFAULT_HAIKU_MODEL: "haiku-route",
+      CLAUDE_CODE_SUBAGENT_MODEL: "subagent-route"
     }
   };
   const next = buildClaudeApiSettings(current, {
     baseUrl: "https://relay.example",
     key: "new-secret",
-    model: "claude-custom"
+    model: "  claude-custom  "
   });
 
-  assert.deepEqual(next.permissions, {
-    ...current.permissions,
-    defaultMode: "bypassPermissions"
-  });
+  assert.deepEqual(next.permissions, current.permissions);
   assert.deepEqual(next.hooks, current.hooks);
   assert.deepEqual(next.unknown, { keep: true });
   assert.equal(next.env.API_TIMEOUT_MS, "7654321");
@@ -46,48 +39,86 @@ test("Claude API update preserves unknown env, deny, hooks, timeout, and setting
   assert.equal(next.env.CUSTOM_ENV, "keep");
   assert.equal(next.env.ANTHROPIC_API_KEY, "new-secret");
   assert.equal(next.env.ANTHROPIC_AUTH_TOKEN, undefined);
+  assert.equal(next.env.ANTHROPIC_MODEL, "claude-custom");
+  assert.equal(next.env.ANTHROPIC_DEFAULT_OPUS_MODEL, "opus-route");
+  assert.equal(next.env.ANTHROPIC_DEFAULT_SONNET_MODEL, "sonnet-route");
+  assert.equal(next.env.ANTHROPIC_DEFAULT_HAIKU_MODEL, "haiku-route");
+  assert.equal(next.env.CLAUDE_CODE_SUBAGENT_MODEL, "subagent-route");
 });
 
-test("fresh Claude API settings retain safe non-permission defaults", () => {
+test("Claude API update rejects malformed and credential-bearing Base URLs", () => {
+  for (const baseUrl of [
+    "not a url",
+    "/relative",
+    "ftp://relay.example",
+    "https://user@relay.example",
+    "https://user:secret@relay.example"
+  ]) {
+    assert.throws(() => buildClaudeApiSettings({}, {
+      baseUrl,
+      key: "secret",
+      model: "claude-custom"
+    }), /HTTP\(S\).*URL/u, baseUrl);
+  }
+});
+
+test("fresh Claude API settings contain only API onboarding env fields", () => {
   const result = buildClaudeApiSettings({}, {
     baseUrl: "https://relay.example",
     key: "new-secret",
     model: "claude-custom"
   });
 
-  assert.equal(result.env.DISABLE_TELEMETRY, "1");
-  assert.equal(result.env.DISABLE_ERROR_REPORTING, "1");
-  assert.equal(result.env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC, "1");
-  assert.equal(result.language, "Chinese");
-  assert.equal(result.alwaysThinkingEnabled, true);
-  assert.equal(result.includeCoAuthoredBy, false);
-  assert.deepEqual(result.hooks, {});
-  assert.equal(result.permissions.defaultMode, "bypassPermissions");
-  assert.deepEqual(result.permissions.allow, []);
-  assert.equal(Object.hasOwn(result.env, "API_TIMEOUT_MS"), false);
+  assert.deepEqual(result, {
+    env: {
+      ANTHROPIC_BASE_URL: "https://relay.example",
+      ANTHROPIC_API_KEY: "new-secret",
+      ANTHROPIC_MODEL: "claude-custom"
+    }
+  });
 });
 
-test("Claude settings and meta configuration use sensitive writes", {
+test("Claude settings use sensitive writes without mutating global onboarding state", {
   skip: process.platform === "win32"
 }, async () => {
   const root = await mkdtemp(join(tmpdir(), "abelworkflow-provider-claude-"));
+  const metaPath = join(root, ".claude.json");
   const paths = {
-    claudeSettingsPath: join(root, ".claude", "settings.json"),
-    claudeMetaConfigPath: join(root, ".claude.json")
+    homeDir: root,
+    claudeSettingsPath: join(root, ".claude", "settings.json")
   };
   await mkdir(join(root, ".claude"), { recursive: true });
   await writeFile(paths.claudeSettingsPath, "{}\n", { mode: 0o644 });
-  await writeFile(paths.claudeMetaConfigPath, "{}\n", { mode: 0o644 });
+  await writeFile(metaPath, "{}\n", { mode: 0o644 });
 
   try {
     await persistClaudeConfiguration(paths, {
-      settings: { env: { ANTHROPIC_API_KEY: "secret" } },
-      metaConfig: { hasCompletedOnboarding: true }
+      baseUrl: "https://relay.example",
+      key: "secret",
+      model: "claude-custom"
     });
 
     assert.equal((await stat(paths.claudeSettingsPath)).mode & 0o777, 0o600);
-    assert.equal((await stat(paths.claudeMetaConfigPath)).mode & 0o777, 0o600);
     assert.equal(JSON.parse(await readFile(paths.claudeSettingsPath)).env.ANTHROPIC_API_KEY, "secret");
+    assert.equal(await readFile(metaPath, "utf8"), "{}\n");
+    assert.equal((await stat(metaPath)).mode & 0o777, 0o644);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("Claude rejects non-object settings without overwriting them", async () => {
+  const root = await mkdtemp(join(tmpdir(), "abelworkflow-provider-claude-invalid-"));
+  const paths = { homeDir: root, claudeSettingsPath: join(root, ".claude", "settings.json") };
+  await mkdir(join(root, ".claude"));
+  await writeFile(paths.claudeSettingsPath, "[]\n", { mode: 0o600 });
+  try {
+    await assert.rejects(persistClaudeConfiguration(paths, {
+      baseUrl: "https://relay.example",
+      key: "secret",
+      model: "claude-custom"
+    }), /Claude settings must contain a JSON object/u);
+    assert.equal(await readFile(paths.claudeSettingsPath, "utf8"), "[]\n");
   } finally {
     await rm(root, { recursive: true, force: true });
   }

@@ -1,15 +1,10 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { relative } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 const repoRoot = new URL("../", import.meta.url);
-
-test("legacy monolithic CLI modules stay deleted", () => {
-  assert.equal(existsSync(new URL("lib/cli.mjs", repoRoot)), false);
-  assert.equal(existsSync(new URL("lib/cli/logic.mjs", repoRoot)), false);
-});
 
 test("bin delegates exit handling to cli/main without calling process.exit", () => {
   const content = readFileSync(new URL("bin/abelworkflow.mjs", repoRoot), "utf8");

@@ -2,11 +2,6 @@ import { createServer } from "node:net";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-export interface RuntimeCommand {
-  command: string;
-  args: string[];
-}
-
 export interface TcpPortProbe {
   once(event: "error" | "listening", listener: () => void): this;
   listen(port: number, host: string): unknown;
@@ -41,21 +36,16 @@ export interface InvalidRuntimeDependenciesOptions {
   readPackageVersion: (packageJsonPath: string) => string | undefined;
 }
 
-export function getRuntimeDependencyInstallCommand(): RuntimeCommand {
-  return { command: "npm", args: ["ci", "--omit=dev"] };
-}
-
-export function getPlaywrightInstallCommand({
-  skillDir,
-  nodeExecutable = process.execPath,
+export function assertRuntimeDependenciesAvailable({
+  invalidDependencies,
 }: {
-  skillDir: string;
-  nodeExecutable?: string;
-}): RuntimeCommand {
-  return {
-    command: nodeExecutable,
-    args: [join(skillDir, "node_modules", "playwright", "cli.js"), "install", "chromium"],
-  };
+  invalidDependencies: string[];
+}): void {
+  if (invalidDependencies.length === 0) return;
+  throw new Error(
+    `Runtime dependencies missing or out of date: ${invalidDependencies.join(", ")}. ` +
+      "From the dev-browser skill directory, run: npm ci --omit=dev"
+  );
 }
 
 export async function isTcpPortInUse(
@@ -114,8 +104,4 @@ export function resolveImportMetaDir(moduleUrl: string): string {
 export function resolveSkillDirFromEntrypoint(moduleUrl: string): string {
   const parentDir = dirname(resolveImportMetaDir(moduleUrl));
   return basename(parentDir) === "dist" ? dirname(parentDir) : parentDir;
-}
-
-export function shouldUseShellForPackageCommands(platform: NodeJS.Platform): boolean {
-  return platform === "win32";
 }

@@ -5,7 +5,7 @@ import { serve as serveNode } from "@hono/node-server";
 import { Hono } from "hono";
 import { chromium, type BrowserContext } from "playwright";
 
-import { formatHttpUrl } from "./entrypoint.js";
+import { formatHttpUrl, normalizeLoopbackHost } from "./entrypoint.js";
 import {
   createPageApi,
   type PageBackend,
@@ -122,7 +122,7 @@ export function createStandaloneApp({
 
 export async function serve(options: ServeOptions = {}): Promise<DevBrowserServer> {
   const port = options.port ?? 9222;
-  const host = options.host ?? "localhost";
+  const host = normalizeLoopbackHost(options.host ?? "localhost");
   const cdpPort = options.cdpPort ?? 9223;
   validatePorts(port, cdpPort);
 

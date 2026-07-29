@@ -16,24 +16,6 @@ test("getRunCommandSpawnOptions preserves platform contracts", () => {
   }
 });
 
-test("getRunCommandSpawnOptions default preserves ABELWORKFLOW_TEST_PLATFORM override", { concurrency: false }, () => {
-  const previousPlatform = process.env.ABELWORKFLOW_TEST_PLATFORM;
-  process.env.ABELWORKFLOW_TEST_PLATFORM = "win32";
-
-  try {
-    assert.deepEqual(getRunCommandSpawnOptions(), {
-      stdio: "inherit",
-      shell: true
-    });
-  } finally {
-    if (previousPlatform === undefined) {
-      delete process.env.ABELWORKFLOW_TEST_PLATFORM;
-      return;
-    }
-    process.env.ABELWORKFLOW_TEST_PLATFORM = previousPlatform;
-  }
-});
-
 test("buildCliToolInstallCommand always uses npm global install syntax", () => {
   assert.deepEqual(buildCliToolInstallCommand({
     packageName: "@anthropic-ai/claude-code"

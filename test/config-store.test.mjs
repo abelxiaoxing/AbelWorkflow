@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import {
   chmod,
+  lstat,
   mkdir,
   mkdtemp,
   readFile,
@@ -17,7 +18,7 @@ import test from "node:test";
 import {
   readJsonFileSafe,
   readJsoncFileSafe,
-  updateLockedJson,
+  withFileTransaction,
   writeJson,
   writeText
 } from "../lib/config/store.mjs";
@@ -242,20 +243,61 @@ test("sensitive writes reject symlinks without chmod or mutation of the external
   });
 });
 
-test("updateLockedJson validates before atomically updating", async () => {
+test("safe config access rejects symlinked parents and non-sensitive final symlinks", async () => {
   await withTempDir(async (root) => {
-    const target = join(root, "locked.json");
-    await writeFile(target, "{ invalid", "utf8");
-    await assert.rejects(
-      updateLockedJson(target, (value) => ({ ...value, updated: true })),
-      new RegExp(target.replaceAll("\\", "\\\\"), "u")
-    );
-    assert.equal(await readFile(target, "utf8"), "{ invalid");
+    const home = join(root, "home");
+    const external = join(root, "external");
+    await mkdir(home);
+    await mkdir(external);
+    await writeFile(join(external, "auth.json"), "{}\n", { mode: 0o600 });
+    await symlink(external, join(home, ".codex"), process.platform === "win32" ? "junction" : "dir");
 
-    await rm(target);
-    await writeJson(target, { count: 1 });
-    const result = await updateLockedJson(target, (value) => ({ count: value.count + 1 }));
-    assert.equal(result.status, "updated");
+    await assert.rejects(
+      writeJson(join(home, ".codex", "auth.json"), { changed: true }, {
+        sensitive: true,
+        safeRoot: home
+      }),
+      /Unsafe config parent/u
+    );
+    assert.equal(await readFile(join(external, "auth.json"), "utf8"), "{}\n");
+
+    const externalConfig = join(root, "external.toml");
+    const configPath = join(home, "config.toml");
+    await writeFile(externalConfig, "value = 1\n");
+    await symlink(externalConfig, configPath);
+    await assert.rejects(
+      writeText(configPath, "value = 2\n", { safeRoot: home }),
+      /Unsafe config file/u
+    );
+    assert.equal(await readFile(externalConfig, "utf8"), "value = 1\n");
+    assert.equal((await lstat(configPath)).isSymbolicLink(), true);
+  });
+});
+
+test("file transactions serialize rereads before applying updates", async () => {
+  await withTempDir(async (root) => {
+    const target = join(root, "state.json");
+    await writeFile(target, "{\"count\":0}\n");
+    let allowFirstWrite;
+    const firstWrite = new Promise((resolve) => { allowFirstWrite = resolve; });
+    let firstEntered;
+    const entered = new Promise((resolve) => { firstEntered = resolve; });
+    const files = [{ path: target, safeRoot: root }];
+
+    const first = withFileTransaction(files, async (transaction) => {
+      const current = transaction.readJson(target);
+      firstEntered();
+      await firstWrite;
+      await transaction.writeJson(target, { count: current.count + 1 });
+    });
+    await entered;
+    const second = withFileTransaction(files, async (transaction) => {
+      const current = transaction.readJson(target);
+      await transaction.writeJson(target, { count: current.count + 1 });
+    });
+    allowFirstWrite();
+    await Promise.all([first, second]);
+
     assert.deepEqual(JSON.parse(await readFile(target, "utf8")), { count: 2 });
   });
 });

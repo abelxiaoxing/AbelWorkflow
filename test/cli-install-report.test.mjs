@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
-import { presentInstallReport } from "../lib/cli/main.mjs";
+import { assertNoInstallConflicts, main, presentInstallReport } from "../lib/cli/main.mjs";
 
 function captureOutput() {
   const messages = [];
@@ -48,4 +51,45 @@ test("install report presenter lists conflicts and non-conflict preserved paths 
   assert.equal(details.split("AGENTS.md").length - 1, 1);
   assert.equal(details.split("/home/test/.codex/prompts/abel-init.md").length - 1, 1);
   assert.equal(details.split("profiles/session").length - 1, 1);
+});
+
+test("every install report boundary rejects conflicts", () => {
+  assert.doesNotThrow(() => assertNoInstallConflicts({ conflicts: [] }));
+  assert.throws(
+    () => assertNoInstallConflicts({ conflicts: ["skills/grok-search/SKILL.md"] }),
+    /安装存在冲突/u
+  );
+});
+
+async function writeFixtureFile(root, relativePath, content) {
+  const target = join(root, relativePath);
+  await mkdir(join(target, ".."), { recursive: true });
+  await writeFile(target, content, "utf8");
+}
+
+test("explicit install exits 1 for reported conflicts and force-resolved install exits 0", async () => {
+  const root = await mkdtemp(join(tmpdir(), "abelworkflow-cli-install-"));
+  const homeDir = join(root, "home");
+  const packageRoot = join(root, "source");
+  const agentsDir = join(root, "deploy");
+  const runtime = {
+    homeDir,
+    packageRoot,
+    defaultAgentsDir: agentsDir,
+    inputIsTTY: false,
+    outputIsTTY: false,
+    resolvePath: (value) => value
+  };
+  try {
+    await writeFixtureFile(packageRoot, "package.json", `${JSON.stringify({ version: "1.0.0" })}\n`);
+    await writeFixtureFile(packageRoot, "lib/templates/workflow/AGENTS.md", "managed agents\n");
+    await writeFixtureFile(packageRoot, "lib/templates/workflow/commands/abel-init.md", "# init\n");
+    await writeFixtureFile(packageRoot, "README.md", "# AbelWorkflow\n");
+    await writeFixtureFile(agentsDir, "AGENTS.md", "user agents\n");
+
+    assert.equal(await main(["install"], runtime), 1);
+    assert.equal(await main(["install", "--force"], runtime), 0);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });

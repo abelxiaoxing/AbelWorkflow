@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 const websocket = vi.hoisted(() => ({
   factories: [] as Array<(context: unknown) => Record<string, (...args: any[]) => unknown>>,
+  app: undefined as { request: (path: string) => Promise<Response> } | undefined,
 }));
 
 vi.mock("@hono/node-server", () => ({
@@ -12,15 +13,18 @@ vi.mock("@hono/node-server", () => ({
 }));
 
 vi.mock("@hono/node-ws", () => ({
-  createNodeWebSocket: () => ({
-    injectWebSocket: vi.fn(),
-    upgradeWebSocket: (
-      factory: (context: unknown) => Record<string, (...args: any[]) => unknown>
-    ) => {
-      websocket.factories.push(factory);
-      return () => new Response();
-    },
-  }),
+  createNodeWebSocket: (init: { app: NonNullable<typeof websocket.app> }) => {
+    websocket.app = init.app;
+    return {
+      injectWebSocket: vi.fn(),
+      upgradeWebSocket: (
+        factory: (context: unknown) => Record<string, (...args: any[]) => unknown>
+      ) => {
+        websocket.factories.push(factory);
+        return () => new Response();
+      },
+    };
+  },
 }));
 
 import {
@@ -43,6 +47,7 @@ function requestContext(clientId?: string, origin?: string) {
 
 afterEach(() => {
   websocket.factories.length = 0;
+  websocket.app = undefined;
   vi.restoreAllMocks();
 });
 
@@ -98,6 +103,26 @@ describe("extension socket ownership", () => {
 
     expect(() => extensionHandlers?.onMessage?.({ data: "null" }, extension)).not.toThrow();
     expect(extension.close).toHaveBeenCalledWith(1003, "Invalid extension message");
+    await server.stop();
+  });
+
+  it("closes and clears the extension owner for a malformed forwarded event", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const server = await serveRelay();
+    const extensionHandlers = websocket.factories[1]?.(requestContext());
+    const extension = { send: vi.fn(), close: vi.fn() };
+    extensionHandlers?.onOpen?.({}, extension);
+
+    expect(() =>
+      extensionHandlers?.onMessage?.(
+        { data: JSON.stringify({ method: "forwardCDPEvent", params: null }) },
+        extension
+      )
+    ).not.toThrow();
+
+    expect(extension.close).toHaveBeenCalledWith(1003, "Invalid extension message");
+    const response = await websocket.app?.request("/");
+    expect(await response?.json()).toMatchObject({ extensionConnected: false });
     await server.stop();
   });
 });

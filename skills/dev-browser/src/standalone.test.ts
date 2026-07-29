@@ -142,6 +142,17 @@ describe("standalone Hono app", () => {
 });
 
 describe("standalone server startup", () => {
+  it.each(["0.0.0.0", "::", "192.168.1.2", "example.com"])(
+    "rejects non-loopback host %s before launching Chromium",
+    async (host) => {
+      await expect(serve({ host, port: 19222, cdpPort: 19223 })).rejects.toThrow(
+        `Invalid host: ${host}`
+      );
+      expect(dependencyMocks.launchPersistentContext).not.toHaveBeenCalled();
+      expect(dependencyMocks.serveNode).not.toHaveBeenCalled();
+    }
+  );
+
   it("closes the browser context when HTTP listening fails asynchronously", async () => {
     const listenError = Object.assign(new Error("listen EADDRINUSE"), {
       code: "EADDRINUSE",

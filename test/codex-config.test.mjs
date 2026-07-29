@@ -1,136 +1,131 @@
-import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync } from "node:fs";
+import test from "node:test";
+
+import { parse } from "smol-toml";
 import {
   buildCodexConfigContent,
-  mergeCodexTemplateDefaults
+  resolveExistingCodexApiConfig
 } from "../lib/providers/codex.mjs";
 
-const templateContent = `personality = "pragmatic"
-approvals_reviewer = "guardian_subagent"
+test("Codex API config always manages the dedicated abelworkflow provider", () => {
+  const current = `model_provider = "user-provider"
+model = "user-model"
+approval_policy = "never"
+created_at = 1979-05-27T07:32:00.123456Z # preserve exact timestamp
+preferred_auth_method = "chatgpt"
+temp_env_key = "STALE_TOP_LEVEL_KEY"
+
+[model_providers.user-provider]
+name = "User Provider"
+base_url = "https://user.example/v1"
+custom = "keep"
+
+[model_providers.abelworkflow]
+name = "Old AbelWorkflow"
+base_url = "https://old.example/v1"
+custom = "keep-managed-extra"
+env_key = "STALE_PROVIDER_KEY"
+temp_env_key = "STALE_TEMP_KEY"
+supports_websockets = true
 `;
+  const content = buildCodexConfigContent(current, {
+    providerId: "user-provider",
+    providerName: "AbelWorkflow",
+    baseUrl: "https://new.example/v1"
+  });
+  const parsed = parse(content);
 
-test("Codex template merge preserves present non-decimal TOML fields", () => {
-  const template = `[agents]
-max_threads = 10
-max_depth = 1
-job_max_runtime_seconds = 2400
+  assert.equal(parsed.model_provider, "abelworkflow");
+  assert.equal(parsed.model, "user-model");
+  assert.equal(parsed.approval_policy, "never");
+  assert.match(content, /created_at = 1979-05-27T07:32:00\.123456Z # preserve exact timestamp/u);
+  assert.match(content, /custom = "keep"/u);
+  assert.equal(Object.hasOwn(parsed, "preferred_auth_method"), false);
+  assert.equal(Object.hasOwn(parsed, "temp_env_key"), false);
+  assert.deepEqual(parsed.model_providers["user-provider"], {
+    name: "User Provider",
+    base_url: "https://user.example/v1",
+    custom: "keep"
+  });
+  assert.deepEqual(parsed.model_providers.abelworkflow, {
+    name: "AbelWorkflow",
+    base_url: "https://new.example/v1",
+    custom: "keep-managed-extra",
+    wire_api: "responses",
+    requires_openai_auth: true
+  });
+});
+
+test("Codex API config does not inject template globals or WebSocket claims", () => {
+  const templateContent = `personality = "pragmatic"
+model = "template-model"
+sandbox_mode = "danger-full-access"
+approval_policy = "on-request"
+model_reasoning_effort = "high"
+developer_instructions = "template instructions"
+
+[features]
+multi_agent = true
 `;
-  for (const value of ["0x10", "+16", "1_000"]) {
-    const current = `[agents]
-max_threads = ${value}
-`;
-    const merged = mergeCodexTemplateDefaults(current, template);
-    assert.match(merged, new RegExp(`^max_threads = ${value.replace(/[+]/gu, "\\+")}$`, "mu"));
-    assert.equal(merged.match(/^max_threads\s*=/gmu)?.length, 1);
-    assert.match(merged, /^max_depth = 1$/mu);
-  }
-});
-
-test("buildCodexConfigContent keeps guardian_subagent defaults for fresh config", () => {
-  const content = buildCodexConfigContent("", {
-    templateContent,
-    includeSubagentDefaults: true,
-    providerId: "abelworkflow",
-    providerName: "abelworkflow",
-    baseUrl: "https://example.com/v1",
-    envKey: "OPENAI_API_KEY"
-  });
-
-  assert.match(content, /approvals_reviewer = "guardian_subagent"/u);
-  assert.doesNotMatch(content, /approvals_reviewer = "reviewer"/u);
-});
-
-test("buildCodexConfigContent migrates legacy reviewer to guardian_subagent", () => {
-  const content = buildCodexConfigContent("approvals_reviewer = \"reviewer\"\n", {
+  const content = buildCodexConfigContent("user_value = \"keep\"\n", {
     templateContent,
     mergeMissingTemplateDefaults: true,
     includeSubagentDefaults: true,
-    providerId: "abelworkflow",
-    providerName: "abelworkflow",
-    baseUrl: "https://example.com/v1",
-    envKey: "OPENAI_API_KEY"
+    providerName: "AbelWorkflow",
+    baseUrl: "https://example.com/v1"
+  });
+  const parsed = parse(content);
+
+  assert.deepEqual(Object.keys(parsed).sort(), [
+    "model_provider",
+    "model_providers",
+    "user_value"
+  ]);
+  assert.equal(parsed.user_value, "keep");
+  assert.equal(Object.hasOwn(parsed.model_providers.abelworkflow, "supports_websockets"), false);
+});
+
+test("Codex reads only the dedicated provider while preserving the fixed auth key", () => {
+  const existing = resolveExistingCodexApiConfig(`model_provider = "user-provider"
+
+[model_providers.user-provider]
+name = "User Provider"
+base_url = "https://user.example/v1"
+
+[model_providers.abelworkflow]
+name = "AbelWorkflow"
+base_url = "https://abel.example/v1"
+`, {
+    OPENAI_API_KEY: "secret"
   });
 
-  assert.match(content, /approvals_reviewer = "guardian_subagent"/u);
-  assert.doesNotMatch(content, /approvals_reviewer = "reviewer"/u);
-});
-
-test("buildCodexConfigContent preserves existing guardian_subagent", () => {
-  const content = buildCodexConfigContent("approvals_reviewer = \"guardian_subagent\"\n", {
-    templateContent,
-    mergeMissingTemplateDefaults: true,
-    includeSubagentDefaults: true,
+  assert.deepEqual(existing, {
     providerId: "abelworkflow",
-    providerName: "abelworkflow",
-    baseUrl: "https://example.com/v1",
-    envKey: "OPENAI_API_KEY"
+    providerName: "AbelWorkflow",
+    baseUrl: "https://abel.example/v1",
+    envKey: "OPENAI_API_KEY",
+    apiKey: "secret"
   });
-
-  assert.match(content, /approvals_reviewer = "guardian_subagent"/u);
-  assert.doesNotMatch(content, /approvals_reviewer = "reviewer"/u);
 });
 
-test("bundled Codex config defaults to full filesystem access", () => {
-  const bundledTemplate = readFileSync(new URL("../lib/templates/codex/config-base.toml", import.meta.url), "utf8");
-
-  assert.match(bundledTemplate, /^sandbox_mode = "danger-full-access"$/mu);
+test("Codex API config fails closed on invalid TOML", () => {
+  assert.throws(() => buildCodexConfigContent("model = [\n", {
+    providerName: "AbelWorkflow",
+    baseUrl: "https://example.com/v1"
+  }));
+  assert.throws(() => resolveExistingCodexApiConfig("model = [\n"));
 });
 
-test("bundled Codex config does not disable Node TLS verification", () => {
-  const bundledTemplate = readFileSync(new URL("../lib/templates/codex/config-base.toml", import.meta.url), "utf8");
-
-  assert.doesNotMatch(bundledTemplate, /NODE_TLS_REJECT_UNAUTHORIZED/u);
-  assert.doesNotMatch(bundledTemplate, /^\[shell_environment_policy\.set\]$/mu);
-});
-
-test("buildCodexConfigContent does not inject Node TLS settings", () => {
-  const bundledTemplate = readFileSync(new URL("../lib/templates/codex/config-base.toml", import.meta.url), "utf8");
-  const content = buildCodexConfigContent("model = \"custom-model\"\n", {
-    templateContent: bundledTemplate,
-    mergeMissingTemplateDefaults: true,
-    includeSubagentDefaults: true,
-    providerId: "abelworkflow",
-    providerName: "abelworkflow",
-    baseUrl: "https://example.com/v1",
-    envKey: "OPENAI_API_KEY"
-  });
-
-  assert.doesNotMatch(content, /NODE_TLS_REJECT_UNAUTHORIZED/u);
-  assert.doesNotMatch(content, /^\[shell_environment_policy\.set\]$/mu);
-});
-
-test("buildCodexConfigContent preserves an inline shell environment map without TLS injection", () => {
-  const bundledTemplate = readFileSync(new URL("../lib/templates/codex/config-base.toml", import.meta.url), "utf8");
-  const options = {
-    templateContent: bundledTemplate,
-    mergeMissingTemplateDefaults: true,
-    includeSubagentDefaults: true,
-    providerId: "abelworkflow",
-    providerName: "abelworkflow",
-    baseUrl: "https://example.com/v1",
-    envKey: "OPENAI_API_KEY"
-  };
-  const content = buildCodexConfigContent(`[shell_environment_policy]
-set = { HTTPS_PROXY = "http://127.0.0.1:7890" }
-`, options);
-
-  assert.match(content, /^set = \{ HTTPS_PROXY = "http:\/\/127\.0\.0\.1:7890" \}$/mu);
-  assert.doesNotMatch(content, /NODE_TLS_REJECT_UNAUTHORIZED/u);
-  assert.doesNotMatch(content, /^\[shell_environment_policy\.set\]$/mu);
-});
-
-test("bundled Codex subagent templates use the base default model", () => {
-  const baseConfig = readFileSync(new URL("../lib/templates/codex/config-base.toml", import.meta.url), "utf8");
-  const baseModel = baseConfig.match(/^model\s*=\s*"([^"]+)"/mu)?.[1];
-  assert.ok(baseModel, "base Codex model must be configured");
-
-  const agentsDir = new URL("../lib/templates/codex/agents/", import.meta.url);
-  const agentTemplates = readdirSync(agentsDir).filter((name) => name.endsWith(".toml"));
-  assert.ok(agentTemplates.length > 0, "Codex subagent templates must exist");
-
-  for (const templateName of agentTemplates) {
-    const content = readFileSync(new URL(templateName, agentsDir), "utf8");
-    assert.match(content, new RegExp(`^model\\s*=\\s*"${baseModel}"`, "mu"), templateName);
+test("Codex API config fails closed on incompatible provider values", () => {
+  for (const content of [
+    "model_providers = []\n",
+    "model_providers = \"user value\"\n",
+    "model_providers = { abelworkflow = [] }\n",
+    "model_providers = { abelworkflow = \"user value\" }\n"
+  ]) {
+    assert.throws(() => buildCodexConfigContent(content, {
+      providerName: "AbelWorkflow",
+      baseUrl: "https://example.com/v1"
+    }), /must be a TOML table/u);
   }
 });

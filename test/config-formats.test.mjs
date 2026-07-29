@@ -29,6 +29,21 @@ test("normalizeOpenAiBaseUrl appends /v1 and keeps an existing /v1 stable", () =
   }
 });
 
+test("normalizeOpenAiBaseUrl rejects malformed, relative, and non-HTTP URLs", () => {
+  for (const value of [
+    "relay.example",
+    "/proxy",
+    "https:relay.example",
+    "ftp://relay.example",
+    "https://user@relay.example/v1",
+    "https://user:secret@relay.example/v1",
+    "not a url",
+    ""
+  ]) {
+    assert.throws(() => normalizeOpenAiBaseUrl(value), /HTTP\(S\).*URL/u, value);
+  }
+});
+
 test("normalizeOpenAiBaseUrl reduces complete OpenAI endpoints to /v1", () => {
   const cases = [
     ["https://relay.example/v1/chat/completions", "https://relay.example/v1"],
@@ -83,9 +98,9 @@ test("getPiApiPromptOptions recommends Chat Completions before Responses", () =>
   ]);
   assert.equal(resolveExistingPiApiConfig().api, "");
   assert.equal(resolveExistingPiApiConfig({
-    providers: { relay: { api: "openai-responses", models: [{ id: "relay-model" }] } }
+    providers: { abelworkflow: { api: "openai-responses", models: [{ id: "relay-model" }] } }
   }, {
-    defaultProvider: "relay",
+    defaultProvider: "abelworkflow",
     defaultModel: "relay-model"
   }).api, "openai-responses");
 });

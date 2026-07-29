@@ -23,7 +23,6 @@ test("parseArgs normalizes command aliases and help routing", () => {
       expected: {
         agentsDir: defaultAgentsDir,
         force: false,
-        relinkOnly: false,
         command: "menu"
       }
     },
@@ -32,7 +31,6 @@ test("parseArgs normalizes command aliases and help routing", () => {
       expected: {
         agentsDir: defaultAgentsDir,
         force: false,
-        relinkOnly: false,
         command: "menu"
       }
     },
@@ -41,7 +39,6 @@ test("parseArgs normalizes command aliases and help routing", () => {
       expected: {
         agentsDir: defaultAgentsDir,
         force: false,
-        relinkOnly: false,
         command: "menu"
       }
     },
@@ -50,7 +47,6 @@ test("parseArgs normalizes command aliases and help routing", () => {
       expected: {
         agentsDir: defaultAgentsDir,
         force: false,
-        relinkOnly: false,
         command: "install"
       }
     },
@@ -59,7 +55,6 @@ test("parseArgs normalizes command aliases and help routing", () => {
       expected: {
         agentsDir: defaultAgentsDir,
         force: false,
-        relinkOnly: false,
         command: "install"
       }
     },
@@ -68,7 +63,6 @@ test("parseArgs normalizes command aliases and help routing", () => {
       expected: {
         agentsDir: defaultAgentsDir,
         force: false,
-        relinkOnly: false,
         command: "help"
       }
     },
@@ -77,7 +71,6 @@ test("parseArgs normalizes command aliases and help routing", () => {
       expected: {
         agentsDir: defaultAgentsDir,
         force: false,
-        relinkOnly: false,
         command: "help"
       }
     },
@@ -86,25 +79,22 @@ test("parseArgs normalizes command aliases and help routing", () => {
       expected: {
         agentsDir: defaultAgentsDir,
         force: false,
-        relinkOnly: false,
         command: "help"
       }
     },
     {
-      argv: ["install", "--force", "--link-only", "--agents-dir", "custom/path"],
+      argv: ["install", "--force", "--agents-dir", "custom/path"],
       expected: {
         agentsDir: "/resolved/custom/path",
         force: true,
-        relinkOnly: true,
         command: "install"
       }
     },
     {
-      argv: ["--force", "--link-only", "--agents-dir", "custom/path", "install"],
+      argv: ["--force", "--agents-dir", "custom/path", "install"],
       expected: {
         agentsDir: "/resolved/custom/path",
         force: true,
-        relinkOnly: true,
         command: "install"
       }
     }
@@ -120,19 +110,15 @@ test("parseArgs gates install-only options outside install command", () => {
   const installOnlyOptionSets = [
     { args: ["--force"] },
     { args: ["-f"] },
-    { args: ["--link-only"] },
     { args: ["--agents-dir", "custom/path"] },
-    { args: ["--force", "--link-only"] },
-    { args: ["--force", "--agents-dir", "custom/path"] },
-    { args: ["--link-only", "--agents-dir", "custom/path"] },
-    { args: ["--force", "--link-only", "--agents-dir", "custom/path"] }
+    { args: ["--force", "--agents-dir", "custom/path"] }
   ];
 
   for (const command of menuCommands) {
     for (const optionSet of installOnlyOptionSets) {
       assertParseError(
         [...command, ...optionSet.args],
-        "`--force`、`--link-only`、`--agents-dir` 仅能与 `install` 命令一起使用"
+        "`--force`、`--agents-dir` 仅能与 `install` 命令一起使用"
       );
     }
   }
@@ -168,6 +154,7 @@ test("parseArgs rejects unknown tokens and extra positional arguments", () => {
   }
 
   assertParseError(["--agents-dir"], "--agents-dir requires a path");
+  assertParseError(["install", "--agents-dir", "--force"], "--agents-dir requires a path");
 });
 
 test("assertInteractiveMenuSupported enforces TTY only for menu command", () => {

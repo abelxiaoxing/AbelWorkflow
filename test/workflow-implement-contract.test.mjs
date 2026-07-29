@@ -8,71 +8,57 @@ function readCommand() {
   return readFileSync(commandUrl, "utf8");
 }
 
-test("abel-implement performs the ordered readiness preflight before writes", () => {
+test("abel-implement is concise and validates OpenSpec readiness", () => {
   const content = readCommand();
-  const preflight = content.slice(0, content.indexOf("**TDD Cycle (per task)**"));
-  const orderedMarkers = [
-    "Explicit argument takes precedence",
-    "openspec status --change <change-name> --json",
-    "openspec schema which <schemaName> --json",
-    "apply.tracks",
-    "Every artifact id in `applyRequires` must have status `done`",
-    "openspec validate <change-name> --strict --type change",
-    "openspec instructions apply --change <change-name> --json",
-    "Run and record affected baseline tests and the full test suite before any write"
-  ];
+  const nonblankLines = content.split("\n").filter((line) => line.trim()).length;
 
-  let offset = -1;
-  for (const marker of orderedMarkers) {
-    const next = preflight.indexOf(marker);
-    assert.ok(next > offset, marker);
-    offset = next;
-  }
-
-  for (const field of ["schemaName", "changeRoot", "artifactPaths", "applyRequires", "artifacts"]) {
-    assert.match(preflight, new RegExp(`\\b${field}\\b`, "u"), field);
-  }
-  assert.match(preflight, /ask only when the argument is missing or cannot be resolved uniquely/u);
-  assert.doesNotMatch(preflight, /Run `openspec view`.*ask the user/su);
-  assert.match(preflight, /Gate A and Gate B summaries/u);
-  assert.match(preflight, /Requirement.*Scenario.*Verification.*Task/su);
-  assert.match(preflight, /cannot be proven in the current conversation.*user confirmation/su);
-  assert.match(preflight, /existing failures.*target Red/su);
-  assert.match(preflight, /schema\.yaml/u);
-  assert.match(preflight, /Resolve `apply\.tracks` relative to `changeRoot`/u);
-  assert.match(preflight, /one concrete existing regular file inside `changeRoot`/u);
-  assert.match(preflight, /command, exit status, and normalized failure identities/u);
-  assert.doesNotMatch(preflight, /openspec validate <change-name> --strict(?! --type change)/u);
-  assert.match(preflight, /STOP.*\/abel-design --change <change-name>/su);
+  assert.match(content, /^---\nname: abel-implement$/mu);
+  assert.match(content, /assumptions.*unknowns/iu);
+  assert.match(content, /critical unknown.*stop.*ask/isu);
+  assert.match(content, /openspec status --change <change-name> --json/u);
+  assert.match(content, /openspec validate <change-name> --strict --type change/u);
+  assert.match(content, /openspec instructions apply --change <change-name> --json/u);
+  assert.match(content, /apply\.tracks/u);
+  assert.match(content, /unified diff/u);
+  assert.ok(nonblankLines < 100, `${nonblankLines} nonblank lines`);
 });
 
-test("abel-implement consumes each task verification contract for TDD", () => {
+test("abel-implement preserves test-first Red Green Refactor semantics", () => {
+  const content = readCommand();
+  const red = content.indexOf("Red");
+  const green = content.indexOf("Green", red);
+  const refactor = content.indexOf("Refactor", green);
+
+  assert.ok(red >= 0 && red < green && green < refactor);
+  assert.match(content, /Red.*fail.*target|fail.*expected reason/isu);
+  assert.match(content, /Green.*minimal/isu);
+  assert.match(content, /Refactor.*tests.*green/isu);
+  assert.match(content, /baseline/iu);
+  assert.match(content, /final verification|affected.*full.*suite/isu);
+  assert.match(content, /rg.*rg --files.*git grep.*direct file reads/isu);
+});
+
+test("abel-implement records completion only after final verification", () => {
+  const content = readCommand();
+  const normalized = content.toLowerCase();
+  const affected = content.indexOf("affected verification");
+  const fullSuite = content.indexOf("full-suite baseline command", affected);
+  const finalOpenSpec = content.indexOf("openspec validate <change-name> --strict --type change", fullSuite);
+  const markComplete = normalized.indexOf("mark each implemented task complete", finalOpenSpec);
+
+  assert.ok(affected >= 0, "affected verification");
+  assert.ok(affected < fullSuite, "full suite must follow affected verification");
+  assert.ok(fullSuite < finalOpenSpec, "OpenSpec verification must follow the full suite");
+  assert.ok(finalOpenSpec < markComplete, "completion must follow final verification");
+  assert.match(content, /verification fails.*remain incomplete/isu);
+  assert.match(content, /resumed run.*selects them again/isu);
+});
+
+test("abel-implement avoids fixed orchestration and rigid reports", () => {
   const content = readCommand();
 
-  for (const field of [
-    "verification type",
-    "Red command and expected failure reason",
-    "Green expected behavior",
-    "affected-suite command",
-    "target scope/files"
-  ]) assert.match(content, new RegExp(field, "iu"), field);
-
-  assert.match(content, /Red must fail because of the target defect/u);
-  assert.match(content, /failure reason differs or the command is invalid.*STOP.*\/abel-design --change <change-name>/su);
-  assert.match(content, /non-behavior-change task.*failing executable static verification/su);
-  assert.match(content, /manual-only task.*not implementation-ready.*STOP.*\/abel-design --change <change-name>/isu);
-  assert.match(content, /ordinary indented bullets.*never Markdown checkboxes/su);
-  assert.match(content, /concrete tracking file resolved from schema `apply\.tracks`/u);
-  assert.match(content, /task ID's checkbox.*exactly one match/su);
-  assert.doesNotMatch(content, /tracked artifact named by the apply instructions/u);
-  assert.doesNotMatch(content, /tasks\.md/u);
-  assert.match(content, /Red Phase.*failing executable verification ONLY/su);
-  assert.match(content, /Refactor Phase.*target and affected verification green.*no new full-suite failures/su);
-  assert.match(content, /Mandatory.*task's executable verification after EVERY code change/su);
-  assert.doesNotMatch(content, /failing tests ONLY|keeping ALL tests passing|Run tests after EVERY code change/u);
-  assert.match(content, /Verification: \{verification_context\}/u);
-  assert.doesNotMatch(content, /pass test:|Test: \{test_code\}|Run test →/u);
-  assert.match(content, /same full-suite command.*normalized failure identities.*no new failures/su);
-  assert.match(content, /target tests.*green.*full test suite.*no new failures/su);
-  assert.equal([...content.matchAll(/\*\*Guardrails\*\*/gu)].length, 1);
+  assert.doesNotMatch(content, /Gate A|Gate B/u);
+  assert.doesNotMatch(content, /subagents?|backend|frontend/iu);
+  assert.doesNotMatch(content, /PROMPT:|TDD Output Format/u);
+  assert.doesNotMatch(content, /[┌┐└┘├┤│─]/u);
 });

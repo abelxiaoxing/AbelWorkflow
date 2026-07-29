@@ -43,7 +43,6 @@ async function withFixture(run) {
     await writeFixtureFile(packageRoot, "README.md", "# AbelWorkflow\n");
     await writeFixtureFile(packageRoot, "skills/example/SKILL.md", "# Example\n");
     await writeFixtureFile(packageRoot, "skills/example/gitignore.template", ".env\n");
-    await writeFixtureFile(packageRoot, "extensions/example/index.ts", "export default {};\n");
     await writeFixtureFile(packageRoot, ".skill-lock.json", "{\"source\":true}\n");
     await run({ root, paths });
   } finally {
@@ -92,12 +91,7 @@ test("asset sync copies immutable templates and never manages user state", async
       readFile(join(paths.agentsDir, "gitignore.template")),
       (error) => error.code === "ENOENT"
     );
-    assert.equal(
-      await readFile(join(paths.agentsDir, "extensions/example/index.ts"), "utf8"),
-      "export default {};\n"
-    );
     assert.equal(Object.hasOwn(result.managedFiles, ".skill-lock.json"), false);
-    assert.equal(Object.hasOwn(result.managedFiles, "extensions/example/index.ts"), true);
     assert.ok(result.report.created.includes("AGENTS.md"));
   });
 });
@@ -169,6 +163,45 @@ test("metadata v2 hashes and repeated sync are stable with zero writes", async (
   });
 });
 
+test("asset sync validates the package version before deployment writes", async () => {
+  await withFixture(async ({ paths }) => {
+    await writeFixtureFile(paths.packageRoot, "package.json", `${JSON.stringify({ version: "" })}\n`);
+
+    await assert.rejects(syncManagedFiles({ paths }), /Missing package version/u);
+
+    await assert.rejects(
+      stat(join(paths.agentsDir, "AGENTS.md")),
+      (error) => error.code === "ENOENT"
+    );
+  });
+});
+
+test("asset sync preflights every selected manifest ancestor before deployment writes", async () => {
+  await withFixture(async ({ root, paths }) => {
+    const outsideDir = join(root, "outside");
+    await mkdir(paths.agentsDir, { recursive: true });
+    await mkdir(outsideDir, { recursive: true });
+    await symlink(
+      outsideDir,
+      join(paths.agentsDir, "skills"),
+      process.platform === "win32" ? "junction" : "dir"
+    );
+
+    await assert.rejects(syncManagedFiles({ paths }), /Invalid managed file path/u);
+
+    for (const relativePath of ["AGENTS.md", "README.md", "commands/abel-init.md"]) {
+      await assert.rejects(
+        stat(join(paths.agentsDir, relativePath)),
+        (error) => error.code === "ENOENT"
+      );
+    }
+    await assert.rejects(
+      stat(join(outsideDir, "example", "SKILL.md")),
+      (error) => error.code === "ENOENT"
+    );
+  });
+});
+
 test("partial sync backs up and updates only changed files", async () => {
   await withFixture(async ({ paths }) => {
     const first = await syncManagedFiles({ paths });
@@ -237,25 +270,6 @@ for (const { label, relativePath, force } of [
   });
 }
 
-test("v1 metadata ignores legacy ownership paths without inspecting external files", async () => {
-  await withFixture(async ({ root, paths }) => {
-    const victimPath = join(root, "victim");
-    await writeFile(victimPath, "outside\n", "utf8");
-    await writeInstallMetadata(paths, {
-      package: "abelworkflow",
-      managedChildren: { "..": ["victim"] }
-    });
-
-    const result = await syncManagedFiles({
-      paths,
-      force: false
-    });
-
-    assert.equal(await readFile(victimPath, "utf8"), "outside\n");
-    assert.ok(result.report.created.includes("AGENTS.md"));
-  });
-});
-
 test("metadata v2 rejects symlinked ancestors that escape the deployment root", async () => {
   await withFixture(async ({ root, paths }) => {
     const outsideDir = join(root, "outside");
@@ -284,61 +298,6 @@ test("metadata v2 rejects symlinked ancestors that escape the deployment root", 
       readFile(join(paths.agentsDir, "README.md")),
       (error) => error.code === "ENOENT"
     );
-  });
-});
-
-test("v1 metadata treats legacy files as unknown ownership and preserves prior settings", async () => {
-  await withFixture(async ({ paths }) => {
-    const sourceAgents = await readFile(join(paths.workflowTemplateRoot, "AGENTS.md"), "utf8");
-    await writeFixtureFile(paths.agentsDir, "AGENTS.md", sourceAgents);
-    await writeFixtureFile(paths.agentsDir, "commands/abel-init.md", "user init\n");
-    await writeFixtureFile(paths.agentsDir, "commands/removed.md", "user legacy command\n");
-    await writeInstallMetadata(paths, {
-      package: "abelworkflow",
-      features: { augmentContextEngine: false },
-      managedChildren: { commands: ["abel-init.md", "removed.md"] },
-      managedClaudePermissions: ["mcp__augment-context-engine"],
-      linkedTargets: { "/target": { sourcePath: "/source", kind: "file", mode: "copy" } }
-    });
-
-    const result = await syncManagedFiles({ paths });
-    const metadata = await persistSyncMetadata(paths, result);
-
-    assert.ok(result.report.unchanged.includes("AGENTS.md"));
-    assert.ok(result.report.conflicts.includes("commands/abel-init.md"));
-    assert.equal(await readFile(join(paths.agentsDir, "commands/abel-init.md"), "utf8"), "user init\n");
-    assert.equal(await readFile(join(paths.agentsDir, "commands/removed.md"), "utf8"), "user legacy command\n");
-    assert.equal(result.report.removed.includes("commands/removed.md"), false);
-    assert.equal(Object.hasOwn(result.managedFiles, "commands/abel-init.md"), false);
-    assert.equal(Object.hasOwn(result.managedFiles, "commands/removed.md"), false);
-    assert.equal(metadata.schemaVersion, 2);
-    assert.equal(Object.hasOwn(metadata, "managedChildren"), false);
-    assert.equal(Object.hasOwn(metadata, "features"), false);
-    assert.equal(Object.hasOwn(metadata, "managedClaudePermissions"), false);
-    assert.deepEqual(metadata.linkedTargets, { "/target": { sourcePath: "/source", kind: "file", mode: "copy" } });
-  });
-});
-
-test("force backs up v1 collisions without deleting legacy stale paths", async () => {
-  await withFixture(async ({ paths }) => {
-    await writeFixtureFile(paths.agentsDir, "AGENTS.md", "user agents\n");
-    await writeFixtureFile(paths.agentsDir, "commands/removed.md", "user legacy command\n");
-    await writeInstallMetadata(paths, {
-      package: "abelworkflow",
-      managedChildren: { commands: ["removed.md"] }
-    });
-
-    const result = await syncManagedFiles({
-      paths,
-      force: true
-    });
-
-    assert.ok(result.report.updated.includes("AGENTS.md"));
-    assert.equal(await readFile(join(paths.agentsDir, "commands/removed.md"), "utf8"), "user legacy command\n");
-    const backupName = (await readdirNames(paths.agentsDir))
-      .find((name) => name.startsWith("AGENTS.md.abelworkflow.bak."));
-    assert.ok(backupName);
-    assert.equal(await readFile(join(paths.agentsDir, backupName), "utf8"), "user agents\n");
   });
 });
 

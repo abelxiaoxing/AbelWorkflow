@@ -3,7 +3,7 @@ import { createNodeWebSocket } from "@hono/node-ws";
 import { Hono } from "hono";
 import type { WSContext } from "hono/ws";
 
-import { formatHttpUrl, formatWsUrl } from "./entrypoint.js";
+import { formatHttpUrl, formatWsUrl, normalizeLoopbackHost } from "./entrypoint.js";
 import {
   PageBackendError,
   createPageApi,
@@ -112,6 +112,41 @@ function isCdpCommand(value: unknown): value is CDPCommand {
     && (value.sessionId === undefined || typeof value.sessionId === "string");
 }
 
+function isTargetInfo(value: unknown): value is TargetInfo {
+  return isRecord(value)
+    && typeof value.targetId === "string"
+    && typeof value.type === "string"
+    && typeof value.title === "string"
+    && typeof value.url === "string"
+    && typeof value.attached === "boolean";
+}
+
+function isExtensionEvent(value: unknown): value is ExtensionEvent {
+  if (!isRecord(value) || value.method !== "forwardCDPEvent" || !isRecord(value.params)) {
+    return false;
+  }
+  const event = value.params;
+  if (
+    typeof event.method !== "string"
+    || (event.params !== undefined && !isRecord(event.params))
+    || (event.sessionId !== undefined && typeof event.sessionId !== "string")
+  ) {
+    return false;
+  }
+  if (event.method === "Target.attachedToTarget") {
+    return isRecord(event.params)
+      && typeof event.params.sessionId === "string"
+      && isTargetInfo(event.params.targetInfo);
+  }
+  if (event.method === "Target.detachedFromTarget") {
+    return isRecord(event.params) && typeof event.params.sessionId === "string";
+  }
+  if (event.method === "Target.targetInfoChanged") {
+    return isRecord(event.params) && isTargetInfo(event.params.targetInfo);
+  }
+  return true;
+}
+
 type TargetRegistry = ReturnType<typeof createTargetRegistry>;
 
 export function createExtensionPageBackend({
@@ -159,7 +194,10 @@ export function createExtensionPageBackend({
       return registry.list();
     },
 
-    async getOrCreate(name) {
+    async getOrCreate(name, viewport) {
+      if (viewport) {
+        throw new PageBackendError(400, "viewport is not supported in extension mode");
+      }
       const existing = registry.getByName(name);
       if (existing) return { name, targetId: existing.targetId };
 
@@ -201,7 +239,10 @@ export function createExtensionPageBackend({
 
 export async function serveRelay(options: RelayOptions = {}): Promise<RelayServer> {
   const requestedPort = options.port ?? 9222;
-  const host = options.host ?? "127.0.0.1";
+  const host = normalizeLoopbackHost(options.host ?? "127.0.0.1");
+  if (!Number.isInteger(requestedPort) || requestedPort < 1 || requestedPort > 65535) {
+    throw new Error(`Invalid port: ${requestedPort}. Must be between 1 and 65535`);
+  }
   const targetTimeoutMs = options.targetTimeoutMs ?? 5000;
   const wsEndpoint = formatWsUrl(host, requestedPort, "/cdp");
   const registry = createTargetRegistry();
@@ -318,6 +359,13 @@ export async function serveRelay(options: RelayOptions = {}): Promise<RelayServe
     registry.disconnect(error);
     extensionWs = null;
     closePlaywrightClients(error.message);
+  }
+
+  function closeInvalidExtension(ws: WSContext, code: number, reason: string) {
+    if (extensionWs === ws) {
+      disconnectExtension(new PageBackendError(502, reason));
+    }
+    ws.close(code, reason);
   }
 
   async function sendToExtension(
@@ -538,11 +586,11 @@ export async function serveRelay(options: RelayOptions = {}): Promise<RelayServe
           try {
             parsed = JSON.parse(event.data.toString());
           } catch {
-            ws.close(1000, "Invalid JSON");
+            closeInvalidExtension(ws, 1000, "Invalid JSON");
             return;
           }
           if (!isRecord(parsed)) {
-            ws.close(1003, "Invalid extension message");
+            closeInvalidExtension(ws, 1003, "Invalid extension message");
             return;
           }
           const message = parsed as ExtensionResponse | ExtensionEvent | {
@@ -561,7 +609,11 @@ export async function serveRelay(options: RelayOptions = {}): Promise<RelayServe
           }
 
           if (message.method !== "forwardCDPEvent") return;
-          const { method, params, sessionId } = message.params;
+          if (!isExtensionEvent(parsed)) {
+            closeInvalidExtension(ws, 1003, "Invalid extension message");
+            return;
+          }
+          const { method, params, sessionId } = parsed.params;
           if (method === "Target.attachedToTarget") {
             const attached = params as unknown as {
               sessionId: string;

@@ -11,28 +11,26 @@ Use this skill for web search, webpage retrieval, and current-information lookup
 
 ## Rules
 
-- Always call `python "<SKILL_DIR>/scripts/groksearch_entry.py" ...`.
-- Do not call `scripts/groksearch_cli.py` directly.
-- The entrypoint auto-loads `<SKILL_DIR>/.env`.
+- Install dependencies in an environment you choose before first use: `python -m pip install -r "<SKILL_DIR>/requirements.txt"`.
+- Always call `python "<SKILL_DIR>/scripts/groksearch_cli.py" ...` from that environment.
+- Provide credentials through external environment variables. AbelWorkflow installations may use the restricted installed config at `<SKILL_DIR>/.env`; do not create a source-tree `.env`.
 - Required env: `GROK_API_URL`, `GROK_API_KEY`.
-- Optional env: `GROK_MODEL`, `GROK_DEBUG`, `GROK_RETRY_*`, `TAVILY_API_KEY`, `TAVILY_API_URL`, `TAVILY_ENABLED`, `GROKSEARCH_VENV_DIR`, `GROKSEARCH_PYTHON`, `AGENTS_SKILLS_PYTHON`.
+- Optional env: `GROK_MODEL`, `GROK_DEBUG`, `GROK_RETRY_*`, `TAVILY_API_KEY`, `TAVILY_API_URL`, `TAVILY_ENABLED`.
 - For time-sensitive answers, include source URLs and the relevant date.
 - Start with `web_search`; use `web_fetch` for page content; use `web_map` for site structure.
 
 ## Commands
 
 ```bash
-cp "<SKILL_DIR>/.env.example" "<SKILL_DIR>/.env"
+python -m pip install -r "<SKILL_DIR>/requirements.txt"
 
-python "<SKILL_DIR>/scripts/groksearch_entry.py" web_search --query "search terms" [--platform "GitHub"] [--min-results 3] [--max-results 10] [--model "grok-4.20-non-reasoning"] [--extra-sources 3]
+python "<SKILL_DIR>/scripts/groksearch_cli.py" web_search --query "search terms" [--platform "GitHub"] [--min-results 3] [--max-results 10] [--model "grok-4.20-non-reasoning"] [--extra-sources 3]
 
-python "<SKILL_DIR>/scripts/groksearch_entry.py" web_fetch --url "https://..." [--out file.md] [--fallback-grok]
+python "<SKILL_DIR>/scripts/groksearch_cli.py" web_fetch --url "https://..." [--out file.md] [--fallback-grok]
 
-python "<SKILL_DIR>/scripts/groksearch_entry.py" web_map --url "https://..." [--instructions "focus area"] [--max-depth 2] [--limit 80]
+python "<SKILL_DIR>/scripts/groksearch_cli.py" web_map --url "https://..." [--instructions "focus area"] [--max-depth 2] [--limit 80]
 
-python "<SKILL_DIR>/scripts/groksearch_entry.py" get_config_info [--no-test]
-
-python "<SKILL_DIR>/scripts/groksearch_entry.py" toggle_builtin_tools --action on|off|status [--root /path/to/project]
+python "<SKILL_DIR>/scripts/groksearch_cli.py" get_config_info [--no-test]
 ```
 
 ## Tool Routing Policy
@@ -40,8 +38,8 @@ python "<SKILL_DIR>/scripts/groksearch_entry.py" toggle_builtin_tools --action o
 
 | Scenario | Disabled | Use Instead |
 |----------|----------|-------------|
-| Web Search | `WebSearch` | CLI `web_search` via `groksearch_entry.py` |
-| Web Fetch | `WebFetch` | CLI `web_fetch` via `groksearch_entry.py` |
+| Web Search | `WebSearch` | CLI `web_search` via `groksearch_cli.py` |
+| Web Fetch | `WebFetch` | CLI `web_fetch` via `groksearch_cli.py` |
 
 ### Tool Capability Matrix
 
@@ -51,7 +49,6 @@ python "<SKILL_DIR>/scripts/groksearch_entry.py" toggle_builtin_tools --action o
 | `web_fetch` | `url`(required), `out`/`fallback_grok`(optional) | Structured Markdown |
 | `web_map` | `url`(required), `instructions`/`max_depth`/`max_breadth`/`limit`/`timeout`(optional) | JSON string |
 | `get_config_info` | `no_test`(optional) | `{api_url,status,connection_test}` |
-| `toggle_builtin_tools` | `action`(on/off/status), `root`(optional) | `{blocked,deny_list}` |
 
 ## Search Workflow
 
@@ -84,6 +81,6 @@ python "<SKILL_DIR>/scripts/groksearch_entry.py" toggle_builtin_tools --action o
 | Prohibited | Correct |
 |------------|---------|
 | No source citation | Include `Source [1](URL)` |
-| Assume current repo has `skills/grok-search` | Check global skill directories under `$HOME` first, then project-level `.claude/.codex/.agents`, then call `<SKILL_DIR>/scripts/groksearch_entry.py` |
-| Call `scripts/groksearch_cli.py` directly | Call `python scripts/groksearch_entry.py ...` |
+| Assume current repo has `skills/grok-search` | Check global skill directories under `$HOME` first, then project-level `.claude/.codex/.agents`, then call `<SKILL_DIR>/scripts/groksearch_cli.py` |
+| Expect automatic environment setup | Choose an environment and install `requirements.txt` explicitly |
 | Use built-in WebSearch/WebFetch | Use GrokSearch CLI |

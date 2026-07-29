@@ -1,5 +1,4 @@
 import { formatReadinessLines, type EntrypointArgs } from "./entrypoint.js";
-import type { RuntimeCommand } from "./runtime.js";
 
 interface StandaloneServer {
   port: number;
@@ -28,11 +27,8 @@ export interface RunEntrypointDeps {
   preflightStandalone?: () => Promise<boolean>;
 }
 
-export interface EnsurePlaywrightChromiumDeps {
+export interface PlaywrightChromiumPreflightDeps {
   isInstalled: () => boolean;
-  installCommand: RuntimeCommand;
-  runCommand: (command: string, args: string[]) => Promise<void>;
-  log: (line: string) => void;
 }
 
 export interface PreflightStandaloneStartupDeps {
@@ -40,7 +36,7 @@ export interface PreflightStandaloneStartupDeps {
     ok: boolean;
     info?: { mode?: unknown; wsEndpoint?: unknown };
   }>;
-  isPortInUse: (port: number) => Promise<boolean>;
+  isPortInUse: (port: number, host: string) => Promise<boolean>;
   log: (line: string) => void;
 }
 
@@ -59,13 +55,13 @@ export async function preflightStandaloneStartup(
     return false;
   }
 
-  if (await deps.isPortInUse(args.port)) {
+  if (await deps.isPortInUse(args.port, args.host)) {
     throw new Error(
       `HTTP port ${args.port} is already in use. Stop the existing service or use --port.`
     );
   }
 
-  if (await deps.isPortInUse(args.cdpPort)) {
+  if (await deps.isPortInUse(args.cdpPort, "127.0.0.1")) {
     throw new Error(
       `CDP port ${args.cdpPort} is already in use. Close the existing browser or use --cdp-port.`
     );
@@ -74,15 +70,14 @@ export async function preflightStandaloneStartup(
   return true;
 }
 
-export async function ensurePlaywrightChromium(deps: EnsurePlaywrightChromiumDeps) {
-  if (deps.isInstalled()) {
-    deps.log("Playwright Chromium already installed.");
-    return;
-  }
-
-  deps.log("Playwright Chromium not found. Installing (this may take a minute)...");
-  await deps.runCommand(deps.installCommand.command, deps.installCommand.args);
-  deps.log("Chromium installed successfully.");
+export function assertPlaywrightChromiumAvailable(
+  deps: PlaywrightChromiumPreflightDeps
+): void {
+  if (deps.isInstalled()) return;
+  throw new Error(
+    "Playwright Chromium is missing. From the dev-browser skill directory, run: " +
+      "node node_modules/playwright/cli.js install chromium"
+  );
 }
 
 export async function runEntrypoint(args: EntrypointArgs, deps: RunEntrypointDeps) {

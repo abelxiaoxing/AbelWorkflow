@@ -19,12 +19,13 @@ Use `mcp__time__*` tools directly:
 Run `scripts/time_cli.py` via Bash:
 
 ```bash
-# Prerequisites: pip install pytz (or use Python 3.9+ with zoneinfo)
+# Prerequisite: Python 3.9+
+# Windows also requires IANA data: python -m pip install tzdata
 
 # Get current time in a timezone
 python scripts/time_cli.py get --timezone "Asia/Shanghai"
 python scripts/time_cli.py get --timezone "America/New_York"
-python scripts/time_cli.py get  # Uses system timezone
+python scripts/time_cli.py get  # Uses UTC
 
 # Convert time between timezones
 python scripts/time_cli.py convert \
@@ -105,6 +106,8 @@ python scripts/time_cli.py list [--filter "Asia"]
 |-------|----------|
 | Invalid timezone | Check IANA timezone name spelling |
 | Invalid time format | Use 24-hour format HH:MM |
+| Nonexistent or ambiguous DST time | Choose an unambiguous local time |
+| Missing timezone data on Windows | Run `python -m pip install tzdata` |
 | MCP unavailable | Fall back to CLI script |
 
 ## Anti-Patterns

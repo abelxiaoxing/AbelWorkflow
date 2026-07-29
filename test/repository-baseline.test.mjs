@@ -59,7 +59,7 @@ test("root quality scripts cover every repository test boundary", () => {
   }
   assert.doesNotMatch(packageJson.scripts.check, /npm run check:(?:docs|package)/u);
   assert.equal(packageJson.scripts["check:docs"], "node --test test/docs-contracts.test.mjs test/runtime-doc-contracts.test.mjs");
-  assert.equal(packageJson.scripts["check:package"], "node --test test/package-contents.test.mjs");
+  assert.equal(packageJson.scripts["check:package"], "npm run build && node --test test/package-contents.test.mjs");
 });
 
 test("the package version is synchronized with the root lock", () => {
@@ -68,6 +68,23 @@ test("the package version is synchronized with the root lock", () => {
 
   assert.equal(packageLock.version, packageJson.version);
   assert.equal(packageLock.packages[""].version, packageJson.version);
+});
+
+test("registry dependencies are integrity-locked", () => {
+  const packageLock = JSON.parse(read("package-lock.json"));
+  for (const [path, entry] of Object.entries(packageLock.packages)) {
+    if (!path.startsWith("node_modules/") || entry.link) continue;
+    assert.match(entry.resolved, /^https:\/\//u, `${path} resolved`);
+    assert.match(entry.integrity, /^sha512-/u, `${path} integrity`);
+  }
+});
+
+test("package metadata matches the shipped provider scope and license", () => {
+  const packageJson = JSON.parse(read("package.json"));
+
+  assert.match(packageJson.description, /Claude.*Codex.*Pi|Claude.*Pi.*Codex|Codex.*Claude.*Pi|Codex.*Pi.*Claude|Pi.*Claude.*Codex|Pi.*Codex.*Claude/iu);
+  assert.equal(packageJson.license, "MIT");
+  assert.equal(existsSync(new URL("../LICENSE", import.meta.url)), true);
 });
 
 test("CI runs checks with real Node on the required platform matrix", () => {

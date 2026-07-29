@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -8,7 +8,6 @@ import {
   buildInstallMetadata,
   finalizeProviderInstallMetadata,
   getPreviousManagedCodexAgentFiles,
-  getPreviousManagedCodexAuthKeys,
   readInstallMetadata,
   writeInstallMetadata
 } from "../lib/installer/state.mjs";
@@ -47,60 +46,19 @@ test("schema v2 metadata rebuild preserves exact Codex agent ownership when depl
       ...agentHashes,
       "../outside.toml": "c".repeat(64),
       "invalid.toml": "not-a-hash"
-    },
-    managedCodexAuthKeys: ["KEEP_AUTH_KEY"]
+    }
   };
 
   assert.deepEqual(getPreviousManagedCodexAgentFiles(previousMetadata), agentHashes);
   const rebuilt = buildInstallMetadata({ previousMetadata, packageVersion: "1.0.1" });
   assert.deepEqual(rebuilt.managedCodexAgentFiles, agentHashes);
-  assert.deepEqual(rebuilt.managedCodexAuthKeys, ["KEEP_AUTH_KEY"]);
 });
 
-test("published schema v1 metadata cannot claim schema v2 Codex agent ownership", () => {
-  for (const previousMetadata of [
-    {
-      managedCodexAgentFiles: agentHashes,
-      managedCodexAuthKeys: ["LEGACY_KEY"]
-    },
-    {
-      schemaVersion: 1,
-      managedCodexAgentFiles: agentHashes,
-      managedCodexAuthKeys: ["LEGACY_KEY"]
-    }
-  ]) {
-    assert.deepEqual(getPreviousManagedCodexAgentFiles(previousMetadata), {});
-    assert.deepEqual(getPreviousManagedCodexAuthKeys(previousMetadata), []);
-    assert.deepEqual(buildInstallMetadata({
-      previousMetadata,
-      packageVersion: "1.0.0"
-    }).managedCodexAgentFiles, {});
-  }
-});
-
-test("provider metadata finalization migrates only published v1 fields", () => {
-  const linkedTarget = {
-    sourcePath: "/source",
-    kind: "file",
-    mode: "symlink"
-  };
+test("provider metadata finalization starts clean for empty metadata", () => {
   const finalized = finalizeProviderInstallMetadata({
-    previousMetadata: {
-      package: "abelworkflow",
-      installedAt: "legacy-time",
-      features: { augmentContextEngine: true },
-      managedChildren: { commands: ["legacy.md"] },
-      managedClaudePermissions: ["Write", 42],
-      linkedTargets: { "/target": linkedTarget },
-      packageVersion: "legacy-version",
-      managedFiles: { "AGENTS.md": "c".repeat(64) },
-      managedCodexAuthKeys: ["LEGACY_KEY"],
-      managedCodexAgentFiles: agentHashes,
-      unknown: true
-    },
+    previousMetadata: {},
     packageVersion: "1.0.0",
     overrides: {
-      managedCodexAuthKeys: [],
       managedCodexAgentFiles: {}
     }
   });
@@ -109,19 +67,67 @@ test("provider metadata finalization migrates only published v1 fields", () => {
     schemaVersion: 2,
     packageVersion: "1.0.0",
     managedFiles: {},
-    managedCodexAuthKeys: [],
     managedCodexAgentFiles: {},
-    linkedTargets: { "/target": linkedTarget }
+    linkedTargets: {}
   });
 });
 
-test("provider metadata finalization preserves valid schema v2 fields", () => {
+test("install metadata rejects non-current schemas", async () => {
+  const root = await mkdtemp(join(tmpdir(), "abelworkflow-installer-state-"));
+  const paths = {
+    agentsDir: root,
+    installMetadataName: ".abelworkflow-install.json"
+  };
+  try {
+    for (const metadata of [
+      { linkedTargets: { "/target": { sourcePath: "/source", kind: "file", mode: "copy" } } },
+      { schemaVersion: 1, linkedTargets: {} }
+    ]) {
+      await writeInstallMetadata(paths, metadata);
+      await assert.rejects(readInstallMetadata(paths), /Unsupported install metadata schema/u);
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("install metadata rejects symlink and non-file targets", async () => {
+  const root = await mkdtemp(join(tmpdir(), "abelworkflow-installer-state-"));
+  const outside = join(root, "outside.json");
+  const paths = {
+    agentsDir: join(root, "deploy"),
+    installMetadataName: ".abelworkflow-install.json"
+  };
+  const metadataPath = join(paths.agentsDir, paths.installMetadataName);
+  try {
+    await mkdir(paths.agentsDir);
+    await writeFile(outside, '{"outside":true}\n', "utf8");
+    await symlink(outside, metadataPath, "file");
+    await assert.rejects(readInstallMetadata(paths), /Unsafe config file/u);
+    await assert.rejects(
+      writeInstallMetadata(paths, buildInstallMetadata({ packageVersion: "1.0.0" })),
+      /Unsafe config file/u
+    );
+    assert.equal(await readFile(outside, "utf8"), '{"outside":true}\n');
+
+    await rm(metadataPath);
+    await mkdir(metadataPath);
+    await assert.rejects(readInstallMetadata(paths), /Unsafe config file/u);
+    await assert.rejects(
+      writeInstallMetadata(paths, buildInstallMetadata({ packageVersion: "1.0.0" })),
+      /Unsafe config file/u
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("provider metadata finalization preserves current schema v2 fields", () => {
   const previousMetadata = {
     schemaVersion: 2,
     packageVersion: "1.0.0",
     workflowInstalled: true,
     managedFiles: { "AGENTS.md": "c".repeat(64) },
-    managedCodexAuthKeys: ["CODEX_KEY"],
     managedCodexAgentFiles: agentHashes,
     linkedTargets: {
       "/target": { sourcePath: "/source", kind: "file", mode: "symlink" }
@@ -132,8 +138,14 @@ test("provider metadata finalization preserves valid schema v2 fields", () => {
     previousMetadata,
     packageVersion: "2.0.0",
     overrides: {
-      managedCodexAuthKeys: ["CODEX_KEY"],
       managedCodexAgentFiles: agentHashes
     }
-  }), previousMetadata);
+  }), {
+    schemaVersion: 2,
+    packageVersion: "1.0.0",
+    workflowInstalled: true,
+    managedFiles: { "AGENTS.md": "c".repeat(64) },
+    managedCodexAgentFiles: agentHashes,
+    linkedTargets: previousMetadata.linkedTargets
+  });
 });

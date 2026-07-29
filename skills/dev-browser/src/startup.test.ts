@@ -5,9 +5,12 @@ import {
   formatHttpUrl,
   formatReadinessLines,
   parseEntrypointArgs,
-  resolveHostForProbe,
 } from "./entrypoint.js";
-import { preflightStandaloneStartup, runEntrypoint } from "./startup.js";
+import {
+  assertPlaywrightChromiumAvailable,
+  preflightStandaloneStartup,
+  runEntrypoint,
+} from "./startup.js";
 
 describe("entrypoint host handling", () => {
   it("defaults standalone host to localhost", () => {
@@ -38,11 +41,86 @@ describe("entrypoint host handling", () => {
     ).not.toMatch(/tmp|profile/i);
   });
 
-  it("normalizes wildcard hosts to a reachable probe target", () => {
-    expect(resolveHostForProbe("0.0.0.0")).toBe("127.0.0.1");
-    expect(resolveHostForProbe("::")).toBe("::1");
-    expect(resolveHostForProbe("[::1]")).toBe("::1");
-    expect(resolveHostForProbe("localhost")).toBe("localhost");
+  it.each(["localhost", "127.0.0.1", "127.255.255.254", "::1", "[::1]"])(
+    "accepts loopback host %s in every mode",
+    (host) => {
+      expect(parseEntrypointArgs(["standalone", "--host", host], {}).host).toBe(
+        host === "[::1]" ? "::1" : host
+      );
+      expect(parseEntrypointArgs(["extension", "--host", host], {}).host).toBe(
+        host === "[::1]" ? "::1" : host
+      );
+    }
+  );
+
+  it.each(["", "0.0.0.0", "::", "[::]", "192.168.1.2", "example.com", "127.0.0.1.example"])(
+    "rejects non-loopback host %j in arguments and environment",
+    (host) => {
+      expect(() => parseEntrypointArgs(["standalone", "--host", host], {})).toThrow();
+      expect(() => parseEntrypointArgs(["extension"], { HOST: host })).toThrow(
+        `Invalid host: ${host}`
+      );
+    }
+  );
+
+  it("lets an explicit host override an invalid environment value", () => {
+    expect(
+      parseEntrypointArgs(["standalone", "--host", "127.0.0.2"], { HOST: "0.0.0.0" }).host
+    ).toBe("127.0.0.2");
+  });
+});
+
+describe("entrypoint port handling", () => {
+  it.each(["1", "0001", "65535"])("accepts full decimal port %s", (port) => {
+    expect(parseEntrypointArgs(["--port", port], {}).port).toBe(Number(port));
+    expect(parseEntrypointArgs(["--cdp-port", port], {}).cdpPort).toBe(Number(port));
+    expect(parseEntrypointArgs([], { PORT: port }).port).toBe(Number(port));
+  });
+
+  it.each(["", " ", "0", "65536", "9222junk", "1.5", "1e3", "0x10", "+1", "-1"])(
+    "rejects invalid CLI port %j",
+    (port) => {
+      expect(() => parseEntrypointArgs(["--port", port], {})).toThrow();
+      expect(() => parseEntrypointArgs(["--cdp-port", port], {})).toThrow();
+    }
+  );
+
+  it.each(["", " ", "0", "65536", "9222junk", "1.5", "1e3", "0x10", "+1", "-1"])(
+    "rejects invalid environment port %j",
+    (port) => {
+      expect(() => parseEntrypointArgs([], { PORT: port })).toThrow(`Invalid PORT: ${port}`);
+    }
+  );
+
+  it("lets an explicit port override an invalid environment value", () => {
+    expect(
+      parseEntrypointArgs(["standalone", "--port", "9224"], { PORT: "invalid" }).port
+    ).toBe(9224);
+  });
+});
+
+describe("extension mode arguments", () => {
+  it.each([
+    [["extension", "--headless"], "--headless"],
+    [["extension", "--cdp-port", "9333"], "--cdp-port"],
+  ])("rejects standalone-only argument %s", (argv, option) => {
+    expect(() => parseEntrypointArgs(argv, {})).toThrow(
+      `${option} is only valid in standalone mode`
+    );
+  });
+});
+
+describe("browser dependency preflight", () => {
+  it("reports static setup guidance when the required Chromium is missing", () => {
+    const deps = {
+      isInstalled: () => false,
+      setupCommand: 'node "/tmp/unsafe\npath/playwright.js" install chromium',
+    };
+
+    expect(() => assertPlaywrightChromiumAvailable(deps)).toThrow(
+      "Playwright Chromium is missing. From the dev-browser skill directory, run: " +
+        "node node_modules/playwright/cli.js install chromium"
+    );
   });
 });
 
@@ -70,6 +148,8 @@ describe("preflightStandaloneStartup", () => {
     ).resolves.toBe(true);
 
     expect(checkServer).toHaveBeenCalledWith("::1", 9222);
+    expect(isPortInUse).toHaveBeenNthCalledWith(1, 9222, "::1");
+    expect(isPortInUse).toHaveBeenNthCalledWith(2, 9223, "127.0.0.1");
   });
 
   it("short-circuits when the configured host already has a server", async () => {
@@ -126,7 +206,7 @@ describe("preflightStandaloneStartup", () => {
       )
     ).rejects.toThrow("HTTP port 9222 is already in use. Stop the existing service or use --port.");
 
-    expect(isPortInUse).toHaveBeenCalledWith(9222);
+    expect(isPortInUse).toHaveBeenCalledWith(9222, "localhost");
   });
 
   it("fails safely when the HTTP port is occupied by an unknown service", async () => {
@@ -151,7 +231,7 @@ describe("preflightStandaloneStartup", () => {
     ).rejects.toThrow("HTTP port 9222 is already in use. Stop the existing service or use --port.");
 
     expect(isPortInUse).toHaveBeenCalledTimes(1);
-    expect(isPortInUse).toHaveBeenCalledWith(9222);
+    expect(isPortInUse).toHaveBeenCalledWith(9222, "localhost");
   });
 
   it("fails safely when the CDP port is occupied without terminating its owner", async () => {
@@ -177,8 +257,8 @@ describe("preflightStandaloneStartup", () => {
       "CDP port 9223 is already in use. Close the existing browser or use --cdp-port."
     );
 
-    expect(isPortInUse).toHaveBeenNthCalledWith(1, 9222);
-    expect(isPortInUse).toHaveBeenNthCalledWith(2, 9223);
+    expect(isPortInUse).toHaveBeenNthCalledWith(1, 9222, "localhost");
+    expect(isPortInUse).toHaveBeenNthCalledWith(2, 9223, "127.0.0.1");
   });
 });
 

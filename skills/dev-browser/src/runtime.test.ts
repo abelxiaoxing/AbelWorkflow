@@ -5,33 +5,29 @@ import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
 
 import {
+  assertRuntimeDependenciesAvailable,
   getInvalidRuntimeDependencies,
   getLockedRuntimeDependencies,
-  getPlaywrightInstallCommand,
-  getRuntimeDependencyInstallCommand,
   isPlaywrightChromiumInstalled,
   isTcpPortInUse,
   resolveSkillDirFromEntrypoint,
 } from "./runtime.js";
 
-describe("runtime commands", () => {
-  it("installs only locked runtime dependencies", () => {
-    expect(getRuntimeDependencyInstallCommand()).toEqual({
-      command: "npm",
-      args: ["ci", "--omit=dev"],
-    });
+describe("runtime dependency preflight", () => {
+  it("reports static setup guidance", () => {
+    const options = {
+      invalidDependencies: ["hono", "playwright"],
+      setupCommand: 'npm ci --prefix "/tmp/unsafe\npath"',
+    };
+
+    expect(() => assertRuntimeDependenciesAvailable(options)).toThrow(
+      "Runtime dependencies missing or out of date: hono, playwright. " +
+        "From the dev-browser skill directory, run: npm ci --omit=dev"
+    );
   });
 
-  it("installs Chromium through the local locked Playwright CLI", () => {
-    expect(
-      getPlaywrightInstallCommand({
-        skillDir: "/opt/dev-browser",
-        nodeExecutable: "/usr/bin/node",
-      })
-    ).toEqual({
-      command: "/usr/bin/node",
-      args: [join("/opt/dev-browser", "node_modules", "playwright", "cli.js"), "install", "chromium"],
-    });
+  it("returns without side effects when dependencies are valid", () => {
+    expect(assertRuntimeDependenciesAvailable({ invalidDependencies: [] })).toBeUndefined();
   });
 });
 

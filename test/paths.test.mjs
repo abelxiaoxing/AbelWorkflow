@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join, relative, resolve, win32 } from "node:path";
 import test from "node:test";
 
-import { containsPath, createPaths } from "../lib/paths.mjs";
+import { containsPath, createPaths, getPlatform, isWindows, pathToLabel } from "../lib/paths.mjs";
 
 function withTempDirectory(run) {
   const directory = mkdtempSync(join(tmpdir(), "abelworkflow-paths-"));
@@ -46,7 +46,7 @@ test("createPaths rejects equal and nested source/deployment roots even with for
       assert.throws(
         () => createPaths({ ...roots, force: true }),
         (error) => error instanceof Error
-          && /手动迁移/u.test(error.message)
+          && /手动移动已有源码目录/u.test(error.message)
           && /--force/u.test(error.message),
         JSON.stringify(roots)
       );
@@ -60,6 +60,31 @@ test("containsPath uses path-segment boundaries with Windows semantics", () => {
   assert.equal(containsPath("C:\\source", "D:\\source\\deploy", win32), false);
 });
 
+test("platform helpers use explicit dependency injection", () => {
+  assert.equal(getPlatform("win32"), "win32");
+  assert.equal(getPlatform("linux"), "linux");
+  assert.equal(isWindows("win32"), true);
+  assert.equal(isWindows("linux"), false);
+});
+
+test("pathToLabel only labels the home directory and its descendants", () => {
+  const homeDir = "/home/user";
+
+  assert.equal(pathToLabel(homeDir, homeDir), "~");
+  assert.equal(pathToLabel("/home/user/projects/app", homeDir), "~/projects/app");
+  assert.equal(pathToLabel("/home/user2/projects", homeDir), "/home/user2/projects");
+  assert.equal(pathToLabel("/srv/home/user/projects", homeDir), "/srv/home/user/projects");
+});
+
+test("pathToLabel supports Windows path-segment semantics", () => {
+  const homeDir = "C:\\Users\\user";
+
+  assert.equal(pathToLabel(homeDir, homeDir, win32), "~");
+  assert.equal(pathToLabel("C:\\Users\\user\\Documents", homeDir, win32), "~\\Documents");
+  assert.equal(pathToLabel("C:\\Users\\user2", homeDir, win32), "C:\\Users\\user2");
+  assert.equal(pathToLabel("D:\\backup\\C:\\Users\\user", homeDir, win32), "D:\\backup\\C:\\Users\\user");
+});
+
 test("createPaths rejects existing filesystem aliases", () => {
   withTempDirectory((directory) => {
     const source = join(directory, "source");
@@ -69,7 +94,7 @@ test("createPaths rejects existing filesystem aliases", () => {
 
     assert.throws(
       () => createPaths({ packageRoot: source, agentsDir: alias }),
-      /手动迁移/u
+      /手动移动已有源码目录/u
     );
   });
 });

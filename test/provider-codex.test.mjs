@@ -7,31 +7,15 @@ import test from "node:test";
 
 import {
   buildCodexConfigContent,
+  configureCodexApi,
   deployBundledCodexAgents,
   mergeCodexAuthData,
   persistCodexConfiguration,
   resolveExistingCodexApiConfig
 } from "../lib/providers/codex.mjs";
-import {
-  buildInstallMetadata,
-  getPreviousManagedCodexAuthKeys
-} from "../lib/installer/state.mjs";
 
 function sha256(content) {
   return createHash("sha256").update(content).digest("hex");
-}
-
-const developmentContext = `## Development Context
-
-Development context: work is currently in the development phase, and this is a development repository.
-Do not retain runtime user state in the repository or shipped artifacts, and do not preserve compatibility layers for unreleased behavior.
-Prefer deleting obsolete code paths; keep code and prompts concise and avoid over-engineering.
-This context does not by itself authorize destructive changes to user files or credentials outside the repository.
-
-`;
-
-function withoutDevelopmentContext(content) {
-  return content.replace(developmentContext, "");
 }
 
 async function writeFixtureFile(root, relativePath, content) {
@@ -55,7 +39,96 @@ async function withCodexAgentFixture(run) {
   }
 }
 
-test("Codex auth merge preserves unknown fields and deletes only recorded managed keys", () => {
+async function withCodexConfigureFixture(run) {
+  const root = await mkdtemp(join(tmpdir(), "abelworkflow-codex-configure-"));
+  const paths = {
+    homeDir: join(root, "home"),
+    codexConfigPath: join(root, "home", ".codex", "config.toml"),
+    codexAuthPath: join(root, "home", ".codex", "auth.json"),
+    codexTemplateAgentsPath: join(root, "templates")
+  };
+  const originalConfig = `[model_providers.abelworkflow]\nname = "AbelWorkflow"\nbase_url = "https://old.example/v1"\n`;
+  const originalAuth = "{\"OPENAI_API_KEY\":\"old-key\"}\n";
+  const originalAgent = "old agent\n";
+  try {
+    await writeFixtureFile(paths.homeDir, ".codex/config.toml", originalConfig);
+    await writeFixtureFile(paths.homeDir, ".codex/auth.json", originalAuth);
+    await writeFixtureFile(paths.homeDir, ".codex/agents/worker.toml", originalAgent);
+    await writeFixtureFile(paths.codexTemplateAgentsPath, "worker.toml", "new agent\n");
+    await run({ paths, originalConfig, originalAuth, originalAgent });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+}
+
+function codexPromptFixture() {
+  return {
+    promptApi: {
+      assertNotCancelled: () => {},
+      confirmOrCancel: async () => true,
+      passwordOrExisting: async () => "new-key"
+    },
+    runtime: {
+      log: { message: () => {}, step: () => {}, warn: () => {} },
+      text: async ({ validate }) => {
+        const value = "https://new.example/v1";
+        assert.equal(validate(value), undefined);
+        return value;
+      }
+    }
+  };
+}
+
+test("Codex guard failure after prompts prevents configuration and agent mutations", async () => {
+  await withCodexConfigureFixture(async ({ paths, originalConfig, originalAuth, originalAgent }) => {
+    const { promptApi, runtime } = codexPromptFixture();
+    let guardCalls = 0;
+
+    await assert.rejects(configureCodexApi(paths, promptApi, {
+      guard: async () => {
+        guardCalls += 1;
+        throw new Error("deployment root changed");
+      },
+      managedCodexAgentFiles: { "worker.toml": sha256(originalAgent) }
+    }, runtime), /deployment root changed/u);
+
+    assert.equal(guardCalls, 1);
+    assert.equal(await readFile(paths.codexConfigPath, "utf8"), originalConfig);
+    assert.equal(await readFile(paths.codexAuthPath, "utf8"), originalAuth);
+    assert.equal(
+      await readFile(join(paths.homeDir, ".codex", "agents", "worker.toml"), "utf8"),
+      originalAgent
+    );
+  });
+});
+
+test("Codex checks the guard again after persistence and before agent deployment", async () => {
+  await withCodexConfigureFixture(async ({ paths, originalAgent }) => {
+    const { promptApi, runtime } = codexPromptFixture();
+    let guardCalls = 0;
+
+    await assert.rejects(configureCodexApi(paths, promptApi, {
+      guard: async () => {
+        guardCalls += 1;
+        if (guardCalls === 2) throw new Error("deployment root changed");
+      },
+      managedCodexAgentFiles: { "worker.toml": sha256(originalAgent) }
+    }, runtime), /deployment root changed/u);
+
+    assert.equal(guardCalls, 2);
+    assert.match(await readFile(paths.codexConfigPath, "utf8"), /base_url = "https:\/\/new\.example\/v1"/u);
+    assert.deepEqual(JSON.parse(await readFile(paths.codexAuthPath, "utf8")), {
+      OPENAI_API_KEY: "new-key",
+      auth_mode: "apikey"
+    });
+    assert.equal(
+      await readFile(join(paths.homeDir, ".codex", "agents", "worker.toml"), "utf8"),
+      originalAgent
+    );
+  });
+});
+
+test("Codex auth merge manages only OPENAI_API_KEY and preserves every other field", () => {
   const auth = {
     auth_mode: "chatgpt",
     OPENAI_API_KEY: "old-managed",
@@ -65,14 +138,12 @@ test("Codex auth merge preserves unknown fields and deletes only recorded manage
     providers: { custom: { token: "keep-provider" } },
     unknown: { nested: true }
   };
-  const next = mergeCodexAuthData(auth, "NEW_ABEL_KEY", "new-secret", [
-    "OPENAI_API_KEY",
-    "OLD_ABEL_KEY"
-  ]);
+  const next = mergeCodexAuthData(auth, "new-secret");
 
   assert.deepEqual(next, {
     auth_mode: "apikey",
-    NEW_ABEL_KEY: "new-secret",
+    OPENAI_API_KEY: "new-secret",
+    OLD_ABEL_KEY: "old-managed",
     USER_API_KEY: "user-owned",
     tokens: { access_token: "keep-token" },
     providers: { custom: { token: "keep-provider" } },
@@ -81,11 +152,11 @@ test("Codex auth merge preserves unknown fields and deletes only recorded manage
   assert.deepEqual(auth.tokens, { access_token: "keep-token" });
 });
 
-test("Codex auth clearing keeps unrelated and unrecorded keys", () => {
+test("Codex auth clearing removes only OPENAI_API_KEY", () => {
   const next = mergeCodexAuthData({
-    CURRENT_KEY: "old-managed",
+    OPENAI_API_KEY: "old-managed",
     STALE_BUT_UNRECORDED: "keep"
-  }, "CURRENT_KEY", undefined, ["CURRENT_KEY"]);
+  }, undefined);
 
   assert.deepEqual(next, { STALE_BUT_UNRECORDED: "keep" });
 });
@@ -95,27 +166,29 @@ test("Codex auth clearing removes API key mode and restores saved login state", 
     auth_mode: "apikey",
     OPENAI_API_KEY: "old-managed",
     tokens: { access_token: "keep-token" }
-  }, "OPENAI_API_KEY", undefined, ["OPENAI_API_KEY"]);
+  }, undefined);
 
   assert.deepEqual(next, { tokens: { access_token: "keep-token" } });
 });
 
-test("Codex auth refuses env keys that collide with structured auth state", () => {
-  for (const envKey of ["tokens", "providers"]) {
-    const auth = { [envKey]: { userOwned: true }, KEEP: "value" };
-    assert.throws(
-      () => mergeCodexAuthData(auth, envKey, "new-secret"),
-      /conflicts with structured Codex auth state/iu
-    );
-    assert.deepEqual(auth, { [envKey]: { userOwned: true }, KEEP: "value" });
-  }
+test("Codex auth refuses a structured OPENAI_API_KEY", () => {
+  const auth = { OPENAI_API_KEY: { userOwned: true }, KEEP: "value" };
+  assert.throws(
+    () => mergeCodexAuthData(auth, "new-secret"),
+    /conflicts with structured Codex auth state/iu
+  );
+  assert.deepEqual(auth, { OPENAI_API_KEY: { userOwned: true }, KEEP: "value" });
 });
 
-test("Codex always reads OPENAI_API_KEY regardless of the configured provider key", () => {
+test("Codex always reads OPENAI_API_KEY from the dedicated provider", () => {
   const existing = resolveExistingCodexApiConfig(`model_provider = "custom"
 
 [model_providers.custom]
 env_key = "CUSTOM_API_KEY"
+
+[model_providers.abelworkflow]
+name = "AbelWorkflow"
+base_url = "https://abel.example/v1"
 `, {
     CUSTOM_API_KEY: "legacy-secret",
     OPENAI_API_KEY: "openai-secret"
@@ -123,9 +196,11 @@ env_key = "CUSTOM_API_KEY"
 
   assert.equal(existing.envKey, "OPENAI_API_KEY");
   assert.equal(existing.apiKey, "openai-secret");
+  assert.equal(existing.providerId, "abelworkflow");
+  assert.equal(existing.baseUrl, "https://abel.example/v1");
 });
 
-test("Codex reads the OpenAI provider env key", () => {
+test("Codex ignores the active OpenAI provider when its dedicated provider is missing", () => {
   const existing = resolveExistingCodexApiConfig(`model_provider = "openai"
 
 [model_providers.openai]
@@ -137,64 +212,27 @@ base_url = "https://api.openai.com/v1"
 
   assert.equal(existing.envKey, "OPENAI_API_KEY");
   assert.equal(existing.apiKey, "openai-secret");
+  assert.equal(existing.providerId, "abelworkflow");
+  assert.equal(existing.providerName, "abelworkflow");
+  assert.equal(existing.baseUrl, "https://api.openai.com/v1");
 });
 
-test("Codex managed auth key ownership survives installer metadata rebuilds", () => {
-  const previousMetadata = {
-    schemaVersion: 2,
-    managedCodexAuthKeys: ["OLD_MANAGED_KEY"]
-  };
-  assert.deepEqual(getPreviousManagedCodexAuthKeys(previousMetadata), ["OLD_MANAGED_KEY"]);
-  assert.deepEqual(buildInstallMetadata({
-    previousMetadata,
-    packageVersion: "1.0.0"
-  }).managedCodexAuthKeys, ["OLD_MANAGED_KEY"]);
-});
-
-test("Codex config migrates exact published developer instructions", async () => {
-  const template = await readFile(new URL("../lib/templates/codex/config-base.toml", import.meta.url), "utf8");
-  const published = withoutDevelopmentContext(template)
-    .replace("`/abel-*`", "`/oc:*`")
-    .replace("- Copy this development context into every subagent task.\n", "");
-  assert.equal(sha256(published), "acb9b6d9c466ad4063b67d42dca96230af2a2a37d2e2b106bfb1c96f17fad4b8");
-  const current = published.replace(
-    "network_access = true\n",
-    "network_access = true\nuser_setting = \"keep\"\n"
-  );
-
-  const result = buildCodexConfigContent(current, {
-    templateContent: template,
-    mergeMissingTemplateDefaults: true,
-    includeSubagentDefaults: true,
-    providerId: "abelworkflow",
-    providerName: "AbelWorkflow",
-    baseUrl: "https://example.com/v1",
-    envKey: "ABELWORKFLOW_API_KEY"
-  });
-
-  assert.match(result, /## Development Context/u);
-  assert.match(result, /`\/abel-\*`/u);
-  assert.match(result, /^user_setting = "keep"$/mu);
-  assert.equal(result.match(/^developer_instructions\s*=/gmu)?.length, 1);
-});
-
-test("Codex agent deployment migrates an exact published template without v2 ownership", async () => {
+test("Codex agent deployment does not update an unowned published template", async () => {
   await withCodexAgentFixture(async ({ paths, targetDir }) => {
     const source = await readFile(
       new URL("../lib/templates/codex/agents/reviewer.toml", import.meta.url),
       "utf8"
     );
-    const published = withoutDevelopmentContext(source);
-    assert.equal(sha256(published), "a7292a533c9146bf5a2eb292cbfe889ca47bf4808324cddc1732c3c1721d437c");
+    const published = `${source}\n# previously published variant\n`;
     await writeFixtureFile(paths.codexTemplateAgentsPath, "reviewer.toml", source);
     const target = await writeFixtureFile(targetDir, "reviewer.toml", published);
 
     const result = await deployBundledCodexAgents(paths);
 
-    assert.deepEqual(result.updated, [target]);
-    assert.deepEqual(result.conflicts, []);
-    assert.equal(await readFile(target, "utf8"), source);
-    assert.equal(result.managedFiles["reviewer.toml"], sha256(source));
+    assert.deepEqual(result.updated, []);
+    assert.deepEqual(result.conflicts, [target]);
+    assert.equal(await readFile(target, "utf8"), published);
+    assert.equal(result.managedFiles["reviewer.toml"], undefined);
   });
 });
 
@@ -413,112 +451,12 @@ test("Codex agent deployment rejects unsafe agents containers before writing", a
   });
 });
 
-test("Codex targeted TOML update preserves comments and unknown sections", () => {
-  const current = `# user comment
-model_provider = "old"
-preferred_auth_method = "chatgpt"
-temp_env_key = "CUSTOM_API_KEY"
-
-[model_providers.old]
-name = "Old"
-base_url = "https://old.example/v1"
-temp_env_key = "CUSTOM_API_KEY"
-env_key = "CUSTOM_API_KEY"
-custom_provider_field = "keep"
-
-[user_section]
-custom = "keep"
-
-[agents]
-custom_agent = "keep"
-`;
-  const next = buildCodexConfigContent(current, {
-    templateContent: "",
-    includeSubagentDefaults: false,
-    providerId: "old",
-    providerName: "Updated",
-    baseUrl: "https://new.example/v1",
-    envKey: "OPENAI_API_KEY"
-  });
-
-  assert.match(next, /^# user comment$/mu);
-  assert.match(next, /^custom_provider_field = "keep"$/mu);
-  assert.match(next, /^\[user_section\]$/mu);
-  assert.match(next, /^custom = "keep"$/mu);
-  assert.match(next, /^\[agents\]$/mu);
-  assert.match(next, /^custom_agent = "keep"$/mu);
-  assert.match(next, /^base_url = "https:\/\/new\.example\/v1"$/mu);
-  assert.doesNotMatch(next, /^env_key =/mu);
-  assert.doesNotMatch(next, /^temp_env_key =/mu);
-  assert.doesNotMatch(next, /^preferred_auth_method =/mu);
-});
-
-test("Codex targeted TOML update stops before an array-of-tables header", () => {
-  const current = `model_provider = "old"
-
-[model_providers.old]
-base_url = "https://old.example/v1"
-
-[[mcp_servers.entries]]
-name = "user-array-name"
-command = "user-command"
-`;
-  const next = buildCodexConfigContent(current, {
-    templateContent: "",
-    includeSubagentDefaults: false,
-    providerId: "old",
-    providerName: "Updated",
-    baseUrl: "https://new.example/v1",
-    envKey: "OPENAI_API_KEY"
-  });
-  const providerStart = next.indexOf("[model_providers.old]");
-  const arrayStart = next.indexOf("[[mcp_servers.entries]]");
-  const providerSection = next.slice(providerStart, arrayStart);
-  const arraySection = next.slice(arrayStart);
-
-  assert.ok(providerStart >= 0 && arrayStart > providerStart);
-  assert.match(providerSection, /^name = "Updated"$/mu);
-  assert.match(providerSection, /^base_url = "https:\/\/new\.example\/v1"$/mu);
-  assert.doesNotMatch(providerSection, /^env_key =/mu);
-  assert.match(arraySection, /^name = "user-array-name"$/mu);
-  assert.match(arraySection, /^command = "user-command"$/mu);
-});
-
-test("Codex targeted TOML update stops before quoted array-of-tables keys containing brackets", () => {
-  const current = `model_provider = "old"
-
-[model_providers.old]
-base_url = "https://old.example/v1"
-
-[[mcp_servers."entry]set"]]
-name = "user-array-name"
-command = "user-command"
-`;
-  const next = buildCodexConfigContent(current, {
-    templateContent: "",
-    includeSubagentDefaults: false,
-    providerId: "old",
-    providerName: "Updated",
-    baseUrl: "https://new.example/v1",
-    envKey: "OPENAI_API_KEY"
-  });
-  const providerStart = next.indexOf("[model_providers.old]");
-  const arrayStart = next.indexOf(`[[mcp_servers."entry]set"]]`);
-  const providerSection = next.slice(providerStart, arrayStart);
-  const arraySection = next.slice(arrayStart);
-
-  assert.ok(providerStart >= 0 && arrayStart > providerStart);
-  assert.match(providerSection, /^name = "Updated"$/mu);
-  assert.doesNotMatch(providerSection, /^env_key =/mu);
-  assert.match(arraySection, /^name = "user-array-name"$/mu);
-  assert.doesNotMatch(arraySection, /^env_key =/mu);
-});
-
 test("Codex persistence uses content-aware config writes and sensitive auth writes", {
   skip: process.platform === "win32"
 }, async () => {
   const root = await mkdtemp(join(tmpdir(), "abelworkflow-provider-codex-"));
   const paths = {
+    homeDir: root,
     codexConfigPath: join(root, ".codex", "config.toml"),
     codexAuthPath: join(root, ".codex", "auth.json")
   };
@@ -529,22 +467,72 @@ test("Codex persistence uses content-aware config writes and sensitive auth writ
 
   try {
     await persistCodexConfiguration(paths, {
-      content: "# keep\nmodel = \"gpt-test\"\n",
-      auth: { UNKNOWN: "keep" }
+      baseUrl: "https://relay.example/v1",
+      apiKey: undefined
     });
     const firstStat = await stat(paths.codexConfigPath);
     const filesAfterFirstWrite = (await readdir(join(root, ".codex"))).sort();
     await new Promise((resolve) => setTimeout(resolve, 20));
     await persistCodexConfiguration(paths, {
-      content: "# keep\nmodel = \"gpt-test\"\n",
-      auth: { UNKNOWN: "keep" }
+      baseUrl: "https://relay.example/v1",
+      apiKey: undefined
     });
     const secondStat = await stat(paths.codexConfigPath);
 
     assert.equal(firstStat.mtimeMs, secondStat.mtimeMs);
     assert.equal((await stat(paths.codexAuthPath)).mode & 0o777, 0o600);
-    assert.equal(await readFile(paths.codexConfigPath, "utf8"), "# keep\nmodel = \"gpt-test\"\n");
+    assert.match(await readFile(paths.codexConfigPath, "utf8"), /^# keep$/mu);
     assert.deepEqual((await readdir(join(root, ".codex"))).sort(), filesAfterFirstWrite);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("Codex transaction restores config when the auth write fails", async () => {
+  const root = await mkdtemp(join(tmpdir(), "abelworkflow-provider-codex-rollback-"));
+  const paths = {
+    homeDir: root,
+    codexConfigPath: join(root, ".codex", "config.toml"),
+    codexAuthPath: join(root, ".codex", "auth.json")
+  };
+  await mkdir(join(root, ".codex"));
+  const originalConfig = "# original\nmodel = \"gpt-test\"\n";
+  const originalAuth = "{\"OPENAI_API_KEY\":\"old\"}\n";
+  await writeFile(paths.codexConfigPath, originalConfig);
+  await writeFile(paths.codexAuthPath, originalAuth, { mode: 0o600 });
+  try {
+    await assert.rejects(persistCodexConfiguration(paths, {
+      baseUrl: "https://relay.example/v1",
+      apiKey: "new"
+    }, {
+      writeAuth: async () => {
+        throw new Error("simulated auth failure");
+      }
+    }), /simulated auth failure/u);
+    assert.equal(await readFile(paths.codexConfigPath, "utf8"), originalConfig);
+    assert.equal(await readFile(paths.codexAuthPath, "utf8"), originalAuth);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("Codex rejects non-object auth without overwriting config", async () => {
+  const root = await mkdtemp(join(tmpdir(), "abelworkflow-provider-codex-invalid-"));
+  const paths = {
+    homeDir: root,
+    codexConfigPath: join(root, ".codex", "config.toml"),
+    codexAuthPath: join(root, ".codex", "auth.json")
+  };
+  await mkdir(join(root, ".codex"));
+  await writeFile(paths.codexConfigPath, "model = \"keep\"\n");
+  await writeFile(paths.codexAuthPath, "[]\n", { mode: 0o600 });
+  try {
+    await assert.rejects(persistCodexConfiguration(paths, {
+      baseUrl: "https://relay.example/v1",
+      apiKey: "new"
+    }), /Codex auth must contain a JSON object/u);
+    assert.equal(await readFile(paths.codexConfigPath, "utf8"), "model = \"keep\"\n");
+    assert.equal(await readFile(paths.codexAuthPath, "utf8"), "[]\n");
   } finally {
     await rm(root, { recursive: true, force: true });
   }

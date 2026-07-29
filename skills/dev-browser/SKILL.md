@@ -17,6 +17,15 @@ Browser automation that maintains page state across script executions while the 
 
 Two supported startup modes are available on **Linux** and **native Windows**. Run the following commands from the installed `dev-browser` skill directory. Bash, Git Bash, and WSL are not required.
 
+Startup never installs packages or browsers and treats the skill directory as read-only. If a preflight reports missing dependencies, run its explicit setup command yourself. Typical setup commands from the installed skill directory are:
+
+```text
+npm ci --omit=dev
+node "node_modules/playwright/cli.js" install chromium
+```
+
+The Playwright command is required only for standalone mode. Startup does not download Chromium automatically.
+
 ### Standalone Mode (Default)
 
 Launches a new Chromium browser for fresh automation sessions.
@@ -70,10 +79,15 @@ If the extension hasn't connected yet, tell the user to launch and activate it. 
 
 - `standalone mode` owns a temporary Chromium profile only for the server process lifetime and cleans it on exit.
 - `extension mode` depends on the external browser extension and the user's existing Chrome session.
+- Extension mode rejects viewport requests with HTTP 400; viewport sizing is supported only in standalone mode.
 - In `extension mode`, relay readiness means the server is waiting for the extension; it does not imply browser control is available until `Extension connected` appears.
 - `standalone mode` is the default path for deterministic local automation; `extension mode` is for working inside an already-authenticated browser.
 
-## Relay Origin Boundary
+## Server Boundary
+
+- Both server modes and their direct APIs accept only loopback hosts: `localhost`, IPv4 loopback addresses in `127.0.0.0/8`, and `::1` (bracketed IPv6 is accepted in CLI input).
+- Wildcard, LAN, and other hosts are rejected. This loopback-only binding is the primary access boundary.
+- Origin checks are defense-in-depth, not authentication.
 
 - State-changing `/pages` requests accept only originless JSON clients; browser-origin and non-JSON mutations are rejected before backend calls.
 - `/cdp` accepts only originless WebSocket clients, which is the normal behavior of the Node client. Browser pages always send an `Origin` and are rejected.

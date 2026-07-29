@@ -1,25 +1,37 @@
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 
 const repoRoot = new URL("../", import.meta.url);
-const workflowCommandsRoot = new URL("../lib/templates/workflow/commands/", import.meta.url);
-const migrationGuideUrl = "https://github.com/abelxiaoxing/AbelWorkflow/blob/master/docs/migration-1.0.md";
+const repoRootPath = fileURLToPath(repoRoot);
 const developmentContext = `Development context: work is currently in the development phase, and this is a development repository.
 Do not retain runtime user state in the repository or shipped artifacts, and do not preserve compatibility layers for unreleased behavior.
 Prefer deleting obsolete code paths; keep code and prompts concise and avoid over-engineering.
 This context does not by itself authorize destructive changes to user files or credentials outside the repository.`;
 
-function read(path, root = repoRoot) {
-  return readFileSync(new URL(path, root), "utf8");
+function read(path) {
+  return readFileSync(new URL(path, repoRoot), "utf8");
 }
 
-function commandNames(root) {
-  return readdirSync(root)
-    .filter((name) => name.endsWith(".md"))
-    .map((name) => {
-      const match = read(name, root).match(/^---\n[\s\S]*?^name:\s*(\S+)\s*$/mu);
-      assert.ok(match, `${name} is missing frontmatter name`);
+function trackedFiles(...pathspecs) {
+  const result = spawnSync("git", ["ls-files", "--cached", "-z", "--", ...pathspecs], {
+    cwd: repoRootPath,
+    encoding: "utf8"
+  });
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+  return result.stdout.split("\0").filter((path) => (
+    path && existsSync(new URL(path, repoRoot))
+  ));
+}
+
+function commandNames() {
+  return trackedFiles("lib/templates/workflow/commands/*.md")
+    .map((path) => {
+      const match = read(path).match(/^---\n[\s\S]*?^name:\s*(\S+)\s*$/mu);
+      assert.ok(match, `${path} is missing frontmatter name`);
       return match[1];
     })
     .sort();
@@ -34,7 +46,7 @@ test("README documents every official workflow and OpenSpec command", () => {
     "abel-init"
   ];
 
-  assert.deepEqual(commandNames(workflowCommandsRoot), expected);
+  assert.deepEqual(commandNames(), expected);
   for (const name of expected) assert.match(readme, new RegExp(`/${name}\\b`, "u"));
   for (const command of [
     "/opsx:propose",
@@ -48,82 +60,58 @@ test("README documents every official workflow and OpenSpec command", () => {
   ]) {
     assert.ok(readme.includes(command), command);
   }
-  for (const removed of ["/abel-research", "/abel-plan", "/opsx:new", "/opsx:ff"]) {
-    assert.equal(readme.includes(removed), false, removed);
-  }
 });
 
-test("documentation and deployable templates contain no legacy workflow or OpenCode claims", () => {
-  const paths = [
-    "README.md",
-    "lib/templates/workflow/commands/abel-diagnose.md",
-    "lib/templates/workflow/commands/abel-implement.md",
-    "lib/templates/codex/config-base.toml"
-  ];
-
-  for (const path of paths) {
-    const content = read(path);
-    assert.doesNotMatch(content, /\/oc:/u, path);
-    assert.doesNotMatch(content, /\bOpenCode\b/u, path);
-  }
-});
-
-test("README documents the 1.0 runtime and source-install contracts", () => {
+test("README documents current source and deployment safety contracts", () => {
   const readme = read("README.md");
 
   assert.match(readme, /Node\.js\s*22|Node\.js.*>=?\s*22/iu);
   assert.match(readme, /~\/src\/AbelWorkflow/u);
   assert.match(readme, /npm ci --prefix skills\/dev-browser/u);
-  assert.match(readme, /npm run build/u);
+  assert.match(readme, /npm run build --prefix skills\/dev-browser/u);
+  assert.match(readme, /pip install -r skills\/grok-search\/requirements\.txt/u);
   assert.match(readme, /install --agents-dir ~\/\.agents/u);
-  assert.match(readme, /bypassPermissions/u);
-  assert.match(readme, /auth\.json/u);
-  assert.match(readme, /node dist\/scripts\/start\.js/u);
-  assert.deepEqual(
-    [...readme.matchAll(/\[[^\]]*迁移指南\]\(([^)]+)\)/gu)].map((match) => match[1]),
-    [migrationGuideUrl, migrationGuideUrl]
-  );
+  assert.match(readme, /API.*不注入全局权限/su);
+  assert.match(readme, /其他 Provider.*保留|保留其他 Provider/su);
+  assert.doesNotMatch(readme, /用户 token.*保持不变/su);
+  assert.match(readme, /运行时.*只读|只读.*运行时/su);
+  assert.match(readme, /显式.*配置.*\.env|\.env.*显式.*配置/su);
+  assert.doesNotMatch(readme, /源码安装会在同步前构建/u);
+  assert.match(readme, /冲突.*失败/su);
+  const browserInstall = readme.indexOf("npm ci --prefix skills/dev-browser");
+  const browserBuild = readme.indexOf("npm run build --prefix skills/dev-browser");
+  const workflowInstall = readme.indexOf("node bin/abelworkflow.mjs install --agents-dir ~/.agents");
+  assert.ok(browserInstall >= 0 && browserInstall < browserBuild);
+  assert.ok(browserBuild < workflowInstall);
+  assert.match(readme, /npm ci --omit=dev --prefix ~\/\.agents\/skills\/dev-browser/u);
 });
 
-test("1.0 migration guide covers every state and runtime migration boundary", () => {
-  const migration = read("docs/migration-1.0.md");
-  const requiredPatterns = [
-    /Node\.js\s*22|Node\.js.*>=?\s*22/iu,
-    /~\/src\/AbelWorkflow/u,
-    /~\/\.agents/u,
-    /metadata v2/iu,
-    /--force/u,
-    /\.skill-lock\.json/u,
-    /Pi\s*0\.80\.0/iu,
-    /auth\.json/u,
-    /models\.json/u,
-    /bypassPermissions/u,
-    /context7-api\.cjs/u,
-    /node dist\/scripts\/start\.js/u,
-    /\.abelworkflow\.bak\./u,
-    /3\s*份/u,
-    /回滚/u
-  ];
+test("README states precise Provider ownership and optional Time runtime requirements", () => {
+  const readme = read("README.md");
 
-  for (const pattern of requiredPatterns) assert.match(migration, pattern);
+  assert.match(readme, /Python\s*3\.9\+.*Time|Time.*Python\s*3\.9\+/su);
+  assert.match(readme, /Windows.*tzdata|tzdata.*Windows/su);
+  assert.match(readme, /Claude.*`ANTHROPIC_MODEL`/su);
+  assert.match(readme, /Claude.*`ANTHROPIC_AUTH_TOKEN`.*(?:删除|清理)/su);
+  assert.match(readme, /Codex.*`OPENAI_API_KEY`/su);
+  assert.match(readme, /Codex.*`auth_mode`.*`preferred_auth_method`.*`temp_env_key`/su);
+  assert.match(readme, /Pi.*`defaultProvider`.*`defaultModel`/su);
+  assert.doesNotMatch(readme, /不注入全局权限或模型默认值/u);
 });
 
-test("1.0 migration guide defines conservative v1 ownership and Prompt Enhancer runtime removal", () => {
-  const document = read("docs/migration-1.0.md");
+test("documentation contracts enumerate only tracked repository files", () => {
+  const source = read("test/docs-contracts.test.mjs");
 
-  assert.match(document, /只迁移.*`linkedTargets`/su);
-  assert.match(document, /`managedChildren` 不迁移为 asset 所有权/u);
-  assert.match(document, /与当前 source 内容完全相同.*接管/su);
-  assert.match(document, /其余已有路径.*冲突/u);
-  assert.match(document, /`--force` 仅备份并替换当前 manifest 精确声明的路径/u);
-  assert.match(document, /stale 路径.*保留/u);
+  assert.match(source, /spawnSync\("git", \["ls-files"/u);
+  assert.doesNotMatch(source, new RegExp(["readdir", "Sync"].join(""), "u"));
+});
 
-  assert.match(document, /Prompt Enhancer.*移除.*(?:第三方 API|Python).*运行时/su);
-  assert.match(document, /当前 agent.*直接改写/su);
-  assert.doesNotMatch(document, /`PE_(?:API_URL|API_KEY|MODEL)`/u);
-  assert.doesNotMatch(document, /`--(?:url|api-key|model)`/u);
+test("abel-init never mutates global tooling without user action", () => {
+  const command = read("lib/templates/workflow/commands/abel-init.md");
 
-  assert.doesNotMatch(document, /读取 v1 metadata 的 features、managedChildren/u);
+  assert.match(command, /If missing.*stop/iu);
+  assert.match(command, /npm install -g @fission-ai\/openspec/u);
+  assert.doesNotMatch(command, /@latest/u);
 });
 
 test("dev-browser docs keep temporary artifacts outside the installed skill", () => {
@@ -141,25 +129,32 @@ test("dev-browser docs keep temporary artifacts outside the installed skill", ()
   assert.match(skill, /join\(tmpdir\(\), "dev-browser-screenshot\.png"\)/u);
 });
 
-test("workflow commands are placeholder-free and Codex agents use the baseline model", () => {
-  for (const name of readdirSync(workflowCommandsRoot)) {
-    assert.doesNotMatch(read(name, workflowCommandsRoot), /\{\{[^{}]+\}\}/u, name);
-  }
-
-  const baseModel = read("lib/templates/codex/config-base.toml").match(/^model\s*=\s*"([^"]+)"/mu)?.[1];
-  assert.ok(baseModel);
-  for (const name of readdirSync(new URL("../lib/templates/codex/agents/", import.meta.url))) {
-    const model = read(name, new URL("../lib/templates/codex/agents/", import.meta.url))
-      .match(/^model\s*=\s*"([^"]+)"/mu)?.[1];
-    assert.equal(model, baseModel, name);
+test("workflow commands are placeholder-free", () => {
+  for (const path of trackedFiles("lib/templates/workflow/commands/*.md")) {
+    assert.doesNotMatch(read(path), /\{\{[^{}]+\}\}/u, path);
   }
 });
 
-test("repository and every Codex agent template carry the development context", async (t) => {
+test("abel-diagnose keeps evidence-first regression contracts without orchestration policy", () => {
+  const content = read("lib/templates/workflow/commands/abel-diagnose.md");
+  const nonblankLines = content.split("\n").filter((line) => line.trim()).length;
+
+  assert.match(content, /assumptions.*unknowns/iu);
+  assert.match(content, /critical unknown.*stop.*ask/isu);
+  assert.match(content, /rg.*rg --files.*git grep.*direct file reads/isu);
+  assert.match(content, /root cause.*evidence|evidence.*root cause/isu);
+  assert.match(content, /regression.*fail.*before.*fix|Red.*regression/isu);
+  assert.match(content, /unified diff/u);
+  assert.match(content, /final verification/iu);
+  assert.doesNotMatch(content, /subagents?|Batch Output|Verification Matrix/iu);
+  assert.doesNotMatch(content, /[┌┐└┘├┤│─]/u);
+  assert.ok(nonblankLines < 100, `${nonblankLines} nonblank lines`);
+});
+
+test("repository and deployable agent instructions carry the development context", async (t) => {
   const paths = [
     "AGENTS.md",
     "lib/templates/workflow/AGENTS.md",
-    "lib/templates/codex/config-base.toml",
     "lib/templates/codex/agents/default.toml",
     "lib/templates/codex/agents/explorer.toml",
     "lib/templates/codex/agents/planner.toml",
@@ -170,9 +165,4 @@ test("repository and every Codex agent template carry the development context", 
   for (const path of paths) {
     await t.test(path, () => assert.ok(read(path).includes(developmentContext), path));
   }
-
-  assert.match(
-    read("lib/templates/codex/config-base.toml"),
-    /Copy this development context into every subagent task\./u
-  );
 });

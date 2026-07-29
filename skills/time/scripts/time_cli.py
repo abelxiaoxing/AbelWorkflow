@@ -3,21 +3,46 @@
 
 import argparse
 import json
+import re
 import sys
-from datetime import datetime
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError, available_timezones
 
-try:
-    from zoneinfo import ZoneInfo, available_timezones
-except ImportError:
-    from pytz import timezone as ZoneInfo, all_timezones as _all_tz
-    def available_timezones():
-        return set(_all_tz)
+
+def load_timezone(tz_name: str) -> ZoneInfo:
+    try:
+        return ZoneInfo(tz_name)
+    except ZoneInfoNotFoundError as error:
+        try:
+            ZoneInfo("UTC")
+        except ZoneInfoNotFoundError:
+            raise ValueError(
+                "IANA timezone data is unavailable; on Windows install it with: "
+                "python -m pip install tzdata"
+            ) from error
+        raise ValueError(f"Unknown IANA timezone: {tz_name}") from error
+
+
+def localize_time(source: ZoneInfo, year: int, month: int, day: int, hour: int, minute: int) -> datetime:
+    naive = datetime(year, month, day, hour, minute)
+    candidates = []
+    for fold in (0, 1):
+        candidate = naive.replace(tzinfo=source, fold=fold)
+        round_trip = candidate.astimezone(timezone.utc).astimezone(source)
+        if round_trip.replace(tzinfo=None) == naive:
+            candidates.append(candidate)
+
+    if not candidates:
+        raise ValueError("local time is nonexistent because of a DST transition")
+    if len({candidate.utcoffset() for candidate in candidates}) > 1:
+        raise ValueError("local time is ambiguous because of a DST transition")
+    return candidates[0]
 
 
 def get_current_time(tz_name: str) -> dict:
     """Get current time in specified timezone."""
     try:
-        tz = ZoneInfo(tz_name)
+        tz = load_timezone(tz_name)
         now = datetime.now(tz)
         return {
             "timezone": tz_name,
@@ -31,12 +56,14 @@ def get_current_time(tz_name: str) -> dict:
 def convert_time(source_tz: str, time_str: str, target_tz: str) -> dict:
     """Convert time between timezones."""
     try:
+        if not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", time_str):
+            raise ValueError("time must use 24-hour HH:MM format")
         hour, minute = map(int, time_str.split(':'))
-        source = ZoneInfo(source_tz)
-        target = ZoneInfo(target_tz)
+        source = load_timezone(source_tz)
+        target = load_timezone(target_tz)
 
         today = datetime.now(source).date()
-        source_dt = datetime(today.year, today.month, today.day, hour, minute, tzinfo=source)
+        source_dt = localize_time(source, today.year, today.month, today.day, hour, minute)
         target_dt = source_dt.astimezone(target)
 
         source_offset = source_dt.utcoffset().total_seconds() / 3600
@@ -63,12 +90,22 @@ def convert_time(source_tz: str, time_str: str, target_tz: str) -> dict:
 def list_timezones(filter_str: str = None) -> list:
     """List available timezones."""
     zones = sorted(available_timezones())
+    if not zones:
+        load_timezone("UTC")
     if filter_str:
         zones = [z for z in zones if filter_str.lower() in z.lower()]
     return zones
 
 
-def main():
+def print_result(result: dict) -> int:
+    if "error" in result:
+        print(json.dumps(result, indent=2), file=sys.stderr)
+        return 1
+    print(json.dumps(result, indent=2))
+    return 0
+
+
+def main() -> int:
     parser = argparse.ArgumentParser(description="Time and timezone utilities")
     subparsers = parser.add_subparsers(dest="command", required=True)
 
@@ -89,16 +126,18 @@ def main():
     args = parser.parse_args()
 
     if args.command == "get":
-        result = get_current_time(args.timezone)
-        print(json.dumps(result, indent=2))
-    elif args.command == "convert":
-        result = convert_time(args.source, args.time, args.target)
-        print(json.dumps(result, indent=2))
-    elif args.command == "list":
-        zones = list_timezones(args.filter)
-        for z in zones:
-            print(z)
+        return print_result(get_current_time(args.timezone))
+    if args.command == "convert":
+        return print_result(convert_time(args.source, args.time, args.target))
+    if args.command == "list":
+        try:
+            for z in list_timezones(args.filter):
+                print(z)
+            return 0
+        except Exception as error:
+            return print_result({"error": str(error)})
+    return 1
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

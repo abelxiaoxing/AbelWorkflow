@@ -12,9 +12,10 @@ const path = require('path');
 const API_BASE = 'https://context7.com/api/v2';
 const STDIN_TIMEOUT_MS = 3000;
 const MAX_STDIN_BYTES = 100 * 1024;
+const MAX_RESPONSE_BYTES = 10 * 1024 * 1024;
 
 function printJson(value) {
-  console.log(JSON.stringify(value, null, 2));
+  process.stdout.write(`${JSON.stringify(value, null, 2)}\n`);
 }
 
 function buildErrorResult(commandName, error) {
@@ -39,7 +40,7 @@ function buildErrorResult(commandName, error) {
 
 function printErrorResult(commandName, error, exitCode = 1) {
   printJson(buildErrorResult(commandName, error));
-  process.exit(exitCode);
+  process.exitCode = exitCode;
 }
 
 function printUsage() {
@@ -58,7 +59,7 @@ Config:
 // Load API key from .env file in skill directory or from environment variable
 function loadApiKey() {
   // First try environment variable
-  if (process.env.CONTEXT7_API_KEY) {
+  if (Object.hasOwn(process.env, 'CONTEXT7_API_KEY')) {
     return process.env.CONTEXT7_API_KEY;
   }
 
@@ -108,23 +109,77 @@ function makeRequest(path, params = {}) {
     };
 
     const req = https.get(url, options, (res) => {
-      let data = '';
+      const chunks = [];
+      let byteLength = 0;
+      let settled = false;
 
-      res.on('data', (chunk) => {
-        data += chunk;
-      });
+      function cleanup() {
+        res.removeListener('data', onData);
+        res.removeListener('end', onEnd);
+        res.removeListener('aborted', onAborted);
+      }
 
-      res.on('end', () => {
-        if (res.statusCode === 200) {
-          try {
-            resolve(JSON.parse(data));
-          } catch (e) {
-            resolve(data);
-          }
-        } else {
-          reject(new Error(`API Error ${res.statusCode}: ${data}`));
+      function fail(error, destroy = false) {
+        if (settled) {
+          return;
         }
-      });
+        settled = true;
+        cleanup();
+        if (destroy) {
+          res.destroy();
+        }
+        reject(error);
+      }
+
+      function onData(chunk) {
+        const buffer = Buffer.from(chunk);
+        byteLength += buffer.length;
+        if (byteLength > MAX_RESPONSE_BYTES) {
+          fail(new Error(`API response exceeded ${MAX_RESPONSE_BYTES} bytes.`), true);
+          return;
+        }
+        chunks.push(buffer);
+      }
+
+      function onEnd() {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        cleanup();
+        const data = Buffer.concat(chunks).toString('utf8');
+
+        if (res.statusCode === 200) {
+          let parsed;
+          try {
+            parsed = JSON.parse(data);
+          } catch (error) {
+            reject(new Error(`API returned invalid JSON: ${error.message}`));
+            return;
+          }
+          if (parsed === null || typeof parsed !== 'object') {
+            reject(new Error('API returned an invalid response shape: expected a JSON object or array.'));
+            return;
+          }
+          resolve(parsed);
+          return;
+        }
+
+        reject(new Error(`API Error ${res.statusCode}: ${data}`));
+      }
+
+      function onError(error) {
+        fail(error);
+      }
+
+      function onAborted() {
+        fail(new Error('API response aborted before completion.'));
+      }
+
+      res.on('data', onData);
+      res.on('end', onEnd);
+      res.on('error', onError);
+      res.on('aborted', onAborted);
     });
 
     req.setTimeout(10000, () => {
@@ -171,6 +226,7 @@ function readStdin() {
 
     function fail(error) {
       cleanup();
+      process.stdin.pause();
       reject(error);
     }
 
@@ -237,7 +293,8 @@ const args = process.argv.slice(3);
 async function main() {
   if (!command || command === '--help' || command === '-h' || command === 'help') {
     printUsage();
-    process.exit(command ? 0 : 1);
+    process.exitCode = command ? 0 : 1;
+    return;
   }
 
   if (command === 'search') {
@@ -268,13 +325,14 @@ async function main() {
     }
   } else {
     printUsage();
-    process.exit(1);
+    process.exitCode = 1;
   }
 }
 
 main().catch((error) => {
   if (command === 'search' || command === 'context') {
     printErrorResult(command, error);
+    return;
   }
-  process.exit(1);
+  process.exitCode = 1;
 });

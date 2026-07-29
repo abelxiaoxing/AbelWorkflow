@@ -1,3 +1,5 @@
+import { isIP } from "node:net";
+
 export type EntrypointMode = "standalone" | "extension";
 
 export interface EntrypointArgs {
@@ -43,18 +45,14 @@ export function formatWsUrl(host: string, port: number, path = ""): string {
 }
 
 export function resolveHostForProbe(host: string): string {
-  const normalizedHost =
-    host.startsWith("[") && host.endsWith("]") ? host.slice(1, -1) : host;
+  return normalizeLoopbackHost(host);
+}
 
-  if (normalizedHost === "0.0.0.0") {
-    return "127.0.0.1";
-  }
-
-  if (normalizedHost === "::") {
-    return "::1";
-  }
-
-  return normalizedHost;
+export function normalizeLoopbackHost(host: string): string {
+  const normalized = host === "[::1]" ? "::1" : host.toLowerCase();
+  if (normalized === "localhost" || normalized === "::1") return normalized;
+  if (isIP(normalized) === 4 && normalized.split(".")[0] === "127") return normalized;
+  throw new Error(`Invalid host: ${host}. Only loopback hosts are allowed`);
 }
 
 export function parseEntrypointArgs(
@@ -63,6 +61,11 @@ export function parseEntrypointArgs(
 ): EntrypointArgs {
   let index = 0;
   let mode: EntrypointMode = "standalone";
+  let host = env.HOST ?? DEFAULT_HOST;
+  let port = env.PORT ?? String(DEFAULT_PORT);
+  let portLabel = env.PORT === undefined ? "port" : "PORT";
+  let cdpPort = String(DEFAULT_CDP_PORT);
+  let headless = env.HEADLESS?.trim().toLowerCase() === "true";
 
   const first = argv[0];
   if (first && !first.startsWith("--")) {
@@ -73,30 +76,29 @@ export function parseEntrypointArgs(
     index = 1;
   }
 
-  const args: EntrypointArgs = {
-    mode,
-    host: env.HOST?.trim() || DEFAULT_HOST,
-    port: readEnvPort(env.PORT, "PORT") ?? DEFAULT_PORT,
-    cdpPort: DEFAULT_CDP_PORT,
-    headless: env.HEADLESS?.trim().toLowerCase() === "true",
-  };
-
   while (index < argv.length) {
     const token = argv[index++];
     switch (token) {
       case "--headless":
-        args.headless = true;
+        if (mode === "extension") {
+          throw new Error("--headless is only valid in standalone mode");
+        }
+        headless = true;
         break;
       case "--host":
-        args.host = readValue(argv, index - 1);
+        host = readValue(argv, index - 1);
         index += 1;
         break;
       case "--port":
-        args.port = parsePort(readValue(argv, index - 1), "port");
+        port = readValue(argv, index - 1);
+        portLabel = "port";
         index += 1;
         break;
       case "--cdp-port":
-        args.cdpPort = parsePort(readValue(argv, index - 1), "cdpPort");
+        if (mode === "extension") {
+          throw new Error("--cdp-port is only valid in standalone mode");
+        }
+        cdpPort = readValue(argv, index - 1);
         index += 1;
         break;
       default:
@@ -104,7 +106,13 @@ export function parseEntrypointArgs(
     }
   }
 
-  return args;
+  return {
+    mode,
+    host: normalizeLoopbackHost(host),
+    port: parsePort(port, portLabel),
+    cdpPort: parsePort(cdpPort, "cdpPort"),
+    headless,
+  };
 }
 
 export function formatReadinessLines(info: ReadinessInfo): string[] {
@@ -130,24 +138,17 @@ export function formatReadinessLines(info: ReadinessInfo): string[] {
 
 function readValue(argv: string[], optionIndex: number): string {
   const value = argv[optionIndex + 1];
-  if (!value || value.startsWith("--")) {
+  if (value === undefined || value.startsWith("--")) {
     throw new Error(`Missing value for ${argv[optionIndex]}`);
   }
   return value;
 }
 
 function parsePort(value: string, label: string): number {
-  const port = Number.parseInt(value, 10);
-  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+  if (!/^\d+$/.test(value)) throw new Error(`Invalid ${label}: ${value}`);
+  const port = Number(value);
+  if (port < 1 || port > 65535) {
     throw new Error(`Invalid ${label}: ${value}`);
   }
   return port;
-}
-
-function readEnvPort(value: string | undefined, label: string): number | undefined {
-  const normalized = value?.trim();
-  if (!normalized) {
-    return undefined;
-  }
-  return parsePort(normalized, label);
 }

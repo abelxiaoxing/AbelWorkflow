@@ -34,6 +34,10 @@ describe("published runtime package", () => {
     expect(existsSync(new URL("bun.lock", skillRoot))).toBe(false);
   });
 
+  it("requires Playwright with Page.requests()", () => {
+    expect(packageJson.dependencies.playwright).toBe("^1.56.0");
+  });
+
   it("emits NodeNext ES2022 JavaScript and declarations", () => {
     expect(tsconfig.compilerOptions).toMatchObject({
       target: "ES2022",
@@ -47,7 +51,9 @@ describe("published runtime package", () => {
   });
 
   it("builds dev-browser before root package publication", () => {
-    expect(packageJson.scripts.build).toBe("tsc -p tsconfig.json");
+    expect(packageJson.scripts.build).toBe(
+      'node -e "require(\'node:fs\').rmSync(\'dist\',{recursive:true,force:true})" && tsc -p tsconfig.json'
+    );
     expect(packageJson.scripts.typecheck).toBe("tsc -p tsconfig.json --noEmit");
     expect(rootPackageJson.scripts.build).toBe("npm run build --prefix skills/dev-browser");
     expect(rootPackageJson.scripts.typecheck).toBe("npm run typecheck --prefix skills/dev-browser");
@@ -61,6 +67,22 @@ describe("published runtime package", () => {
     expect(skill).not.toContain("npx tsx");
   });
 
+  it("keeps normal startup read-only and documents explicit setup", () => {
+    const skill = readFileSync(new URL("SKILL.md", skillRoot), "utf8");
+    expect(startScript).not.toContain('from "node:child_process"');
+    expect(startScript).not.toMatch(/\bspawn(?:Sync)?\s*\(|\bexec(?:File|Sync)?\s*\(/);
+    expect(startScript).not.toContain("runCommand");
+    expect(skill).toContain("Startup never installs packages or browsers");
+    expect(skill).toContain("npm ci --omit=dev");
+    expect(skill).toContain("playwright/cli.js\" install chromium");
+  });
+
+  it("documents loopback binding as the primary server boundary", () => {
+    const skill = readFileSync(new URL("SKILL.md", skillRoot), "utf8");
+    expect(skill).toContain("accept only loopback hosts");
+    expect(skill).toContain("Origin checks are defense-in-depth, not authentication");
+  });
+
   it("documents the relay WebSocket Origin boundary", () => {
     const skill = readFileSync(new URL("SKILL.md", skillRoot), "utf8");
     expect(skill).toContain("State-changing `/pages` requests accept only originless JSON clients");
@@ -69,6 +91,11 @@ describe("published runtime package", () => {
       "`/extension` accepts originless protocol clients and valid `chrome-extension://` origins"
     );
     expect(skill).toContain("policy code `1008`");
+  });
+
+  it("documents the extension viewport limitation", () => {
+    const skill = readFileSync(new URL("SKILL.md", skillRoot), "utf8");
+    expect(skill).toContain("Extension mode rejects viewport requests with HTTP 400");
   });
 
   it("routes every shutdown signal through the server stop callback", () => {

@@ -89,6 +89,19 @@ describe.each([
 });
 
 describe("extension PageBackend cleanup", () => {
+  it("rejects viewport requests instead of silently ignoring them", async () => {
+    const backend = extensionBackend();
+
+    await expect(
+      backend.getOrCreate("work", { width: 1280, height: 720 })
+    ).rejects.toMatchObject({
+      name: "PageBackendError",
+      status: 400,
+      message: "viewport is not supported in extension mode",
+    });
+    await expect(backend.list()).resolves.toEqual([]);
+  });
+
   it("closes the created target when waiting for its attach times out", async () => {
     const registry = createTargetRegistry();
     const sendCommand = vi.fn(async (method: string) =>

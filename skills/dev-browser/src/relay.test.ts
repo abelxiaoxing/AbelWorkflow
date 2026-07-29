@@ -153,6 +153,25 @@ afterEach(async () => {
   }
 });
 
+describe("relay server boundary", () => {
+  it.each(["0.0.0.0", "::", "[::]", "192.168.1.2", "example.com"])(
+    "rejects non-loopback host %s through the direct API",
+    async (host) => {
+      let server: RelayServer | undefined;
+      const start = async () => {
+        try {
+          server = await serveRelay({ host, port: await freePort() });
+          throw new Error(`accepted unsafe host: ${host}`);
+        } finally {
+          await server?.stop();
+        }
+      };
+
+      await expect(start()).rejects.toThrow(`Invalid host: ${host}`);
+    }
+  );
+});
+
 async function start(
   options: FakeExtensionOptions,
   targetTimeoutMs = 1500,

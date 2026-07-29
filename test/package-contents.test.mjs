@@ -50,19 +50,19 @@ test("package configuration has one runtime-only publication boundary", () => {
     "bin",
     "lib",
     "README.md",
-    "extensions",
     "skills/dev-browser/dist",
     "skills/dev-browser/package-lock.json",
-    "skills/dev-browser/package.json",
-    "skills/grok-search/scripts/groksearch_entry.py"
+    "skills/dev-browser/package.json"
   ]) {
     assert.equal(packageJson.files.includes(path), true, `missing package allowlist entry: ${path}`);
   }
   assert.equal(packageJson.files.includes("skills"), false);
+  assert.equal(packageJson.scripts.test, "npm run build && npm run test:node");
+  assert.equal(packageJson.scripts["test:python"], "python -B -m unittest discover -s test");
   assert.equal(packageJson.scripts.prepack, "npm run build");
   assert.equal(
     packageJson.scripts["check:package"],
-    "node --test test/package-contents.test.mjs"
+    "npm run build && node --test test/package-contents.test.mjs"
   );
   assert.equal(existsSync(join(repoRoot, ".npmignore")), false);
   assert.equal(existsSync(join(repoRoot, "skills", ".npmignore")), false);
@@ -71,10 +71,9 @@ test("package configuration has one runtime-only publication boundary", () => {
 test("npm pack contains required runtime files and excludes development or user state", async () => {
   const files = await npmPackFileNames();
   const required = [
+    "LICENSE",
     "README.md",
     "bin/abelworkflow.mjs",
-    "extensions/pi-gpt-responses-compat/index.ts",
-    "extensions/pi-gpt-responses-compat/compat.mjs",
     "lib/cli/main.mjs",
     "lib/templates/workflow/AGENTS.md",
     "lib/templates/workflow/gitignore.template",
@@ -83,8 +82,7 @@ test("npm pack contains required runtime files and excludes development or user 
     "skills/dev-browser/dist/src/client.js",
     "skills/dev-browser/package-lock.json",
     "skills/dev-browser/package.json",
-    "skills/grok-search/SKILL.md",
-    "skills/grok-search/gitignore.template"
+    "skills/grok-search/SKILL.md"
   ];
 
   for (const path of required) {
@@ -116,7 +114,7 @@ test("npm pack contains required runtime files and excludes development or user 
   assert.deepEqual(forbidden, []);
 });
 
-test("CLI characterization tests are split by responsibility", () => {
+test("CLI contract tests are split by responsibility", () => {
   for (const file of [
     "test/cli-args.test.mjs",
     "test/cli-prompts.test.mjs",

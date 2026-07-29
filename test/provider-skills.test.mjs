@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, readdir, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -11,6 +11,7 @@ import {
   updateSkillEnvFile
 } from "../lib/providers/skills.mjs";
 import { createPaths } from "../lib/paths.mjs";
+import { withDeploymentLock } from "../lib/installer/lock.mjs";
 
 const grokRoot = new URL("../skills/grok-search/", import.meta.url);
 
@@ -143,7 +144,130 @@ test("Tavily configuration prefills and persists its API URL", async () => {
     source,
     /message: "Tavily API URL",\s+initialValue: existing\.TAVILY_API_URL \|\| "https:\/\/api\.tavily\.com"/u
   );
-  assert.match(source, /TAVILY_API_URL: tavilyUrl/u);
+  assert.match(source, /TAVILY_API_URL: normalizedTavilyUrl/u);
+});
+
+test("Grok and Tavily configuration validate and normalize HTTP base URLs", async () => {
+  const root = await mkdtemp(join(tmpdir(), "abelworkflow-skill-url-"));
+  const paths = createPaths({
+    homeDir: join(root, "home"),
+    packageRoot: join(root, "package"),
+    agentsDir: join(root, "deployment")
+  });
+  const skillDir = join(paths.agentsDir, "skills", "grok-search");
+  await mkdir(skillDir, { recursive: true });
+  const answers = [" https://grok.example/v1 ", "  model  ", "https://tavily.example/"];
+  try {
+    await configureGrokSearchEnv(paths, async (_paths, continuation) => (
+      withDeploymentLock(paths, continuation)
+    ), {
+      assertNotCancelled: () => {},
+      confirmOrCancel: async () => true,
+      passwordOrExisting: async ({ message }) => message.includes("Tavily") ? "tavily-key" : "grok-key",
+      required: () => () => undefined
+    }, {
+      log: { step: () => {} },
+      text: async (options) => {
+        if (options.message.includes("URL")) {
+          assert.match(options.validate("ftp://invalid.example"), /HTTP\(S\).*URL/u);
+          assert.match(options.validate("https://user:secret@example.com"), /HTTP\(S\).*URL/u);
+        }
+        return answers.shift();
+      }
+    });
+
+    const env = await readSkillEnvFile(join(skillDir, ".env"));
+    assert.equal(env.GROK_API_URL, "https://grok.example/v1");
+    assert.equal(env.GROK_MODEL, "model");
+    assert.equal(env.TAVILY_API_URL, "https://tavily.example/");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("skill configuration rejects deployment-root replacement before writing secrets", async () => {
+  for (const { name, configure, localEnv, externalEnv, promptApi, runtime } of [
+    {
+      name: "grok-search",
+      configure: configureGrokSearchEnv,
+      localEnv: "GROK_API_KEY=old-key\nGROK_MODEL=old-model\n",
+      externalEnv: "EXTERNAL_GROK=keep\n",
+      promptApi: {
+        assertNotCancelled: () => {},
+        confirmOrCancel: async () => false,
+        passwordOrExisting: async () => "new-key",
+        required: () => () => undefined
+      },
+      runtime: {
+        log: { step: () => {} },
+        text: null
+      }
+    },
+    {
+      name: "context7-auto-research",
+      configure: configureContext7Env,
+      localEnv: "CONTEXT7_API_KEY=old-key\n",
+      externalEnv: "EXTERNAL_CONTEXT7=keep\n",
+      promptApi: null,
+      runtime: {}
+    }
+  ]) {
+    const root = await mkdtemp(join(tmpdir(), "abelworkflow-skill-root-"));
+    const paths = createPaths({
+      homeDir: join(root, "home"),
+      packageRoot: join(root, "package"),
+      agentsDir: join(root, "deployment")
+    });
+    const movedDir = join(root, "moved");
+    const externalDir = join(root, "external");
+    const localPath = join(paths.agentsDir, "skills", name, ".env");
+    const externalPath = join(externalDir, "skills", name, ".env");
+    await mkdir(join(localPath, ".."), { recursive: true });
+    await mkdir(join(externalPath, ".."), { recursive: true });
+    await writeFile(localPath, localEnv, { mode: 0o600 });
+    await writeFile(externalPath, externalEnv, { mode: 0o600 });
+    let replaced = false;
+    const replaceRoot = async () => {
+      if (replaced) return;
+      replaced = true;
+      await rename(paths.agentsDir, movedDir);
+      await symlink(externalDir, paths.agentsDir, process.platform === "win32" ? "junction" : "dir");
+    };
+    const withSkill = async (inputPaths, continuation) => {
+      assert.equal(inputPaths, paths);
+      assert.equal(typeof continuation, "function");
+      return withDeploymentLock(paths, continuation);
+    };
+
+    try {
+      const currentPromptApi = promptApi ?? {
+        passwordOrExisting: async () => {
+          await replaceRoot();
+          return "new-key";
+        }
+      };
+      const currentRuntime = name === "grok-search"
+        ? {
+            ...runtime,
+            text: async ({ message }) => {
+              await replaceRoot();
+              return message.includes("模型") ? "new-model" : "https://grok.example/v1";
+            }
+          }
+        : runtime;
+
+      await assert.rejects(
+        configure(paths, withSkill, currentPromptApi, currentRuntime),
+        /Deployment root changed/u,
+        name
+      );
+      assert.equal(await readFile(join(movedDir, "skills", name, ".env"), "utf8"), localEnv, name);
+      assert.equal(await readFile(externalPath, "utf8"), externalEnv, name);
+      assert.deepEqual((await readdir(join(externalDir, "skills", name))).sort(), [".env"], name);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  }
 });
 
 test("skill configuration forwards the complete custom Paths object", async () => {

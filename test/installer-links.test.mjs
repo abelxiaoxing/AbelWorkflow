@@ -18,6 +18,7 @@ import { hashBytes } from "../lib/utils.mjs";
 import { createPaths } from "../lib/paths.mjs";
 import {
   ensureManagedLink,
+  ensureProviderRootDirectory,
   getCommandNames,
   isWithinManagedRoot,
   linkClaude,
@@ -37,25 +38,12 @@ async function withTempDir(run) {
 
 const oldManagedHash = hashBytes(Buffer.from("old managed\n"));
 
-async function withTestPlatform(platform, run) {
-  const previousPlatform = process.env.ABELWORKFLOW_TEST_PLATFORM;
-  process.env.ABELWORKFLOW_TEST_PLATFORM = platform;
-  try {
-    return await run();
-  } finally {
-    if (previousPlatform === undefined) delete process.env.ABELWORKFLOW_TEST_PLATFORM;
-    else process.env.ABELWORKFLOW_TEST_PLATFORM = previousPlatform;
-  }
-}
-
 async function createProviderSources(paths) {
   await mkdir(join(paths.agentsDir, "commands"), { recursive: true });
   await mkdir(join(paths.agentsDir, "skills", "example"), { recursive: true });
-  await mkdir(join(paths.packageRoot, "extensions", "example"), { recursive: true });
   await writeFile(join(paths.agentsDir, "AGENTS.md"), "agents\n", "utf8");
   await writeFile(join(paths.agentsDir, "commands", "abel-init.md"), "init\n", "utf8");
   await writeFile(join(paths.agentsDir, "skills", "example", "SKILL.md"), "skill\n", "utf8");
-  await writeFile(join(paths.packageRoot, "extensions", "example", "index.ts"), "extension\n", "utf8");
 }
 
 const providerRootCases = [
@@ -276,58 +264,6 @@ test("copy metadata without a target hash cannot authorize file replacement", as
   });
 });
 
-test("identical Windows v1 managed copies are adopted with a v2 target hash", {
-  concurrency: false
-}, async () => {
-  await withTestPlatform("win32", () => withTempDir(async (root) => {
-    const source = join(root, "source.md");
-    const target = join(root, "target.md");
-    await writeFile(source, "managed\n", "utf8");
-    await writeFile(target, "managed\n", "utf8");
-    const previous = {
-      [target]: {
-        sourcePath: source,
-        kind: "file",
-        mode: "copy"
-      }
-    };
-
-    const result = await ensureManagedLink(target, source, "file", previous, { force: false });
-
-    assert.equal(result.status, "unchanged");
-    assert.equal(result.mode, "copy");
-    assert.equal(result.targetHash, hashBytes(Buffer.from("managed\n")));
-    assert.equal(await readFile(target, "utf8"), "managed\n");
-  }));
-});
-
-test("unverified Windows v1 copies remain conflicts even with force", {
-  concurrency: false
-}, async () => {
-  await withTestPlatform("win32", () => withTempDir(async (root) => {
-    const source = join(root, "source.md");
-    const modifiedTarget = join(root, "modified.md");
-    const missingSource = join(root, "missing.md");
-    const missingSourceTarget = join(root, "missing-source.md");
-    await writeFile(source, "managed\n", "utf8");
-    await writeFile(modifiedTarget, "user edit\n", "utf8");
-    await writeFile(missingSourceTarget, "user file\n", "utf8");
-
-    const modified = await ensureManagedLink(modifiedTarget, source, "file", {
-      [modifiedTarget]: { sourcePath: source, kind: "file", mode: "copy" }
-    }, { force: true });
-    const missing = await ensureManagedLink(missingSourceTarget, missingSource, "file", {
-      [missingSourceTarget]: { sourcePath: missingSource, kind: "file", mode: "copy" }
-    }, { force: true });
-
-    assert.equal(modified.status, "conflict");
-    assert.equal(missing.status, "conflict");
-    assert.equal(await readFile(modifiedTarget, "utf8"), "user edit\n");
-    assert.equal(await readFile(missingSourceTarget, "utf8"), "user file\n");
-    assert.deepEqual((await readdir(root)).filter((name) => name.includes(".abelworkflow.bak.")), []);
-  }));
-});
-
 test("copy metadata without a target hash cannot authorize file pruning", async () => {
   await withTempDir(async (root) => {
     const targetDir = join(root, "targets");
@@ -349,29 +285,6 @@ test("copy metadata without a target hash cannot authorize file pruning", async 
     assert.deepEqual(results, [{ targetPath: target, status: "conflict" }]);
     assert.equal(await readFile(target, "utf8"), "user file\n");
   });
-});
-
-test("unverified Windows v1 copies cannot authorize forced pruning", {
-  concurrency: false
-}, async () => {
-  await withTestPlatform("win32", () => withTempDir(async (root) => {
-    const targetDir = join(root, "targets");
-    const sourceRoot = join(root, "sources");
-    const source = join(sourceRoot, "removed.md");
-    const target = join(targetDir, "removed.md");
-    await mkdir(targetDir, { recursive: true });
-    await mkdir(sourceRoot, { recursive: true });
-    await writeFile(target, "user file\n", "utf8");
-
-    const results = await pruneManagedTargets(targetDir, sourceRoot, [], {
-      [target]: { sourcePath: source, kind: "file", mode: "copy" }
-    }, { force: true });
-
-    assert.deepEqual(results, [{ targetPath: target, status: "conflict" }]);
-    assert.equal(await readFile(target, "utf8"), "user file\n");
-    assert.deepEqual((await readdir(targetDir))
-      .filter((name) => name.includes(".abelworkflow.bak.")), []);
-  }));
 });
 
 test("copy metadata without a target hash cannot authorize directory pruning", async () => {
@@ -548,40 +461,20 @@ test("provider links reject non-directory roots without replacing them", async (
   });
 });
 
-test("Pi validates the extensions container before writing other targets", async () => {
+test("concurrent provider root creation accepts the directory created by the other caller", async () => {
   await withTempDir(async (root) => {
-    for (const conflictType of ["file", "symlink"]) {
-      const caseRoot = join(root, conflictType);
-      const paths = createPaths({
-        homeDir: join(caseRoot, "home"),
-        agentsDir: join(caseRoot, "deploy"),
-        packageRoot: join(caseRoot, "source")
-      });
-      const piAgentDir = join(paths.homeDir, ".pi", "agent");
-      const agentsTarget = join(piAgentDir, "AGENTS.md");
-      const extensionsTarget = join(piAgentDir, "extensions");
-      await createProviderSources(paths);
-      await mkdir(piAgentDir, { recursive: true });
-      await writeFile(agentsTarget, "user agents\n", "utf8");
-      if (conflictType === "file") {
-        await writeFile(extensionsTarget, "user extensions\n", "utf8");
-      } else {
-        const outside = join(caseRoot, "outside");
-        await mkdir(outside, { recursive: true });
-        await symlink(outside, extensionsTarget, process.platform === "win32" ? "junction" : "dir");
-      }
-
-      await assert.rejects(
-        linkPi(paths, {}, { force: true }),
-        /Managed container conflict/u
-      );
-      assert.equal(await readFile(agentsTarget, "utf8"), "user agents\n");
-      assert.deepEqual((await readdir(piAgentDir)).sort(), ["AGENTS.md", "extensions"]);
+    for (let index = 0; index < 30; index += 1) {
+      const homeDir = join(root, String(index));
+      await Promise.all([
+        ensureProviderRootDirectory(homeDir, [".claude"]),
+        ensureProviderRootDirectory(homeDir, [".claude"])
+      ]);
+      assert.equal((await lstat(join(homeDir, ".claude"))).isDirectory(), true);
     }
   });
 });
 
-test("Pi preflights every container before migrating legacy links", async () => {
+test("provider links reject symlinked managed containers without replacing them", async () => {
   await withTempDir(async (root) => {
     const paths = createPaths({
       homeDir: join(root, "home"),
@@ -589,28 +482,25 @@ test("Pi preflights every container before migrating legacy links", async () => 
       packageRoot: join(root, "source")
     });
     const piAgentDir = join(paths.homeDir, ".pi", "agent");
-    const extensionsSource = join(paths.agentsDir, "extensions");
-    const extensionsTarget = join(piAgentDir, "extensions");
+    const promptsSource = join(paths.agentsDir, "commands");
+    const promptsTarget = join(piAgentDir, "prompts");
     await createProviderSources(paths);
-    await mkdir(join(extensionsSource, "example"), { recursive: true });
-    await writeFile(join(extensionsSource, "example", "index.ts"), "extension\n", "utf8");
     await mkdir(piAgentDir, { recursive: true });
     await symlink(
-      extensionsSource,
-      extensionsTarget,
+      promptsSource,
+      promptsTarget,
       process.platform === "win32" ? "junction" : "dir"
     );
-    await writeFile(join(piAgentDir, "skills"), "user skills\n", "utf8");
 
     await assert.rejects(
       linkPi(paths, {}, { force: true }),
       /Managed container conflict/u
     );
 
-    assert.equal((await lstat(extensionsTarget)).isSymbolicLink(), true);
+    assert.equal((await lstat(promptsTarget)).isSymbolicLink(), true);
     assert.equal(
-      await readFile(join(extensionsTarget, "example", "index.ts"), "utf8"),
-      "extension\n"
+      await readFile(join(promptsTarget, "abel-init.md"), "utf8"),
+      "init\n"
     );
   });
 });

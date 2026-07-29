@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { connect, findPageByTargetId } from "./client.js";
+import { connect, findPageByTargetId, waitForPageLoad } from "./client.js";
 
 const { connectOverCDP } = vi.hoisted(() => ({ connectOverCDP: vi.fn() }));
 
@@ -48,20 +48,7 @@ describe("findPageByTargetId", () => {
 });
 
 describe("server mode validation", () => {
-  it("treats an absent mode as legacy standalone", async () => {
-    const page = { id: "target-1" };
-    connectOverCDP.mockResolvedValue({
-      isConnected: () => true,
-      contexts: () => [
-        {
-          pages: () => [page],
-          newCDPSession: async () => ({
-            send: async () => ({ targetInfo: { targetId: "target-1" } }),
-            detach: async () => undefined,
-          }),
-        },
-      ],
-    });
+  it("rejects a server response without an explicit mode", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn().mockImplementation((input: string | URL | Request) =>
@@ -78,14 +65,12 @@ describe("server mode validation", () => {
       )
     );
     const client = await connect("http://browser.test");
+    const expected =
+      'Invalid dev-browser server mode: expected "standalone" or "extension", received undefined';
 
-    await expect(client.getServerInfo()).resolves.toEqual({
-      wsEndpoint: "ws://browser.test/cdp",
-      mode: "standalone",
-      extensionConnected: undefined,
-    });
-    await expect(client.page("work")).resolves.toBe(page);
-    expect(connectOverCDP).toHaveBeenCalledWith("ws://browser.test/cdp");
+    await expect(client.getServerInfo()).rejects.toThrow(expected);
+    await expect(client.page("work")).rejects.toThrow(expected);
+    expect(connectOverCDP).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -140,5 +125,94 @@ describe("server mode validation", () => {
     await expect(client.getServerInfo()).rejects.toThrow(expected);
     await expect(client.page("work")).rejects.toThrow(expected);
     expect(connectOverCDP).not.toHaveBeenCalled();
+  });
+});
+
+describe("server URL normalization", () => {
+  it("removes trailing slashes before building API URLs", async () => {
+    const requested: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((input: string | URL | Request) => {
+        const url = String(input);
+        requested.push(url);
+        return Promise.resolve(
+          new Response(
+            JSON.stringify(
+              url.endsWith("/pages")
+                ? { pages: [] }
+                : { wsEndpoint: "ws://browser.test/cdp", mode: "extension" }
+            ),
+            { status: 200 }
+          )
+        );
+      })
+    );
+    const client = await connect("http://browser.test///");
+
+    await expect(client.getServerInfo()).resolves.toMatchObject({ mode: "extension" });
+    await expect(client.list()).resolves.toEqual([]);
+    expect(requested).toEqual(["http://browser.test", "http://browser.test/pages"]);
+  });
+});
+
+describe("waitForPageLoad", () => {
+  function pageHarness(initialRequests: unknown[] = []) {
+    vi.stubGlobal("document", { readyState: "complete" });
+    const listeners = new Map<string, Set<(request: unknown) => void>>();
+    const page = {
+      on(event: string, listener: (request: unknown) => void) {
+        const eventListeners = listeners.get(event) ?? new Set();
+        eventListeners.add(listener);
+        listeners.set(event, eventListeners);
+        return page;
+      },
+      off(event: string, listener: (request: unknown) => void) {
+        listeners.get(event)?.delete(listener);
+        return page;
+      },
+      requests: async () => initialRequests,
+      evaluate: async (callback: () => unknown) => callback(),
+    };
+    return {
+      page,
+      emit(event: string, request: unknown) {
+        for (const listener of listeners.get(event) ?? []) listener(request);
+      },
+      listenerCount: () => [...listeners.values()].reduce((sum, entries) => sum + entries.size, 0),
+    };
+  }
+
+  function request(url: string) {
+    return {
+      url: () => url,
+      resourceType: () => "fetch",
+      failure: () => null,
+      timing: () => ({ startTime: Date.now(), responseEnd: -1 }),
+    };
+  }
+
+  it("keeps an actual hanging fetch in the pending request count", async () => {
+    const harness = pageHarness([request("https://app.example/uploads/status")]);
+    const result = await waitForPageLoad(
+      harness.page as never,
+      { timeout: 10, pollInterval: 1, minimumWait: 0 }
+    );
+
+    expect(result).toMatchObject({ success: false, pendingRequests: 1, timedOut: true });
+    expect(harness.listenerCount()).toBe(0);
+  });
+
+  it("still ignores a request on an explicit ads path", async () => {
+    const harness = pageHarness();
+    const waiting = waitForPageLoad(
+      harness.page as never,
+      { timeout: 10, pollInterval: 1, minimumWait: 0 }
+    );
+    harness.emit("request", request("https://app.example/ads/banner"));
+    const result = await waiting;
+
+    expect(result).toMatchObject({ success: true, pendingRequests: 0, timedOut: false });
+    expect(harness.listenerCount()).toBe(0);
   });
 });

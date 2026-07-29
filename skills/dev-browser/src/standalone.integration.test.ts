@@ -10,7 +10,7 @@ import { serve } from "./standalone.js";
 const browserExecutableExists = existsSync(chromium.executablePath());
 if (process.env.CI && !browserExecutableExists) {
   throw new Error(
-    "Playwright Chromium is required in CI; run `npx playwright install --with-deps chromium`"
+    "Playwright Chromium is required in CI; run `node node_modules/playwright/cli.js install --with-deps chromium`"
   );
 }
 const browserTest = browserExecutableExists ? it : it.skip;

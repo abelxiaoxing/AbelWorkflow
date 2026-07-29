@@ -1,63 +1,37 @@
 ---
 name: abel-diagnose
-description: Parallel diagnosis with batch fix reporting via systematic root cause analysis.
+description: Diagnose bugs from evidence and apply minimal regression-tested fixes.
 category: abel
-tags: [abel, diagnosis, bugfix]
+tags: [abel, diagnosis, bugfix, TDD]
 argument-hint: <problem-description>
 ---
+
 <!-- ABEL:START -->
-**Arguments**
-- Required: `<problem-description>` (one or more bug descriptions; comma-separated supported)
+# abel-diagnose
 
-**Guardrails**
-- Root cause first; never fix symptoms only
-- Verify root cause hypothesis with evidence before fix
-- Only fixes with evidence-verified root cause may be applied
-- Every fix must include a regression test
-- Keep changes minimal and scoped
-- If verification fails, rollback and iterate
+Find the verified root cause of the reported problem, then fix it with a regression test and minimal patch.
 
-**Execution Model** 
-- Run detection and root-cause analysis for all issues in parallel
-- Infer scope automatically from problem text, traces, and retrieved code context
-- Build dependency/conflict order before any fix application
-- Same file: force sequential fix order; same symbol: merge when compatible, otherwise sequential
-- Independent scopes: parallel-safe
-- Fix generation for READY issues runs fully in parallel via subagents with forked/minimal context; main agent only aggregates and resolves conflicts
-- Patch application and final verification must run strictly sequential by dependency order
-- Always output one consolidated batch report
+## Rules
 
-**Skill Integration**: See `Stage Skill Matrix` (Diagnose column)
+- Follow the repository instructions and the Diagnose column of its Stage Skill Matrix.
+- State assumptions and unknowns before any write. If a critical unknown prevents reliable reproduction, changes fix scope, or affects safety, stop and ask the user.
+- Retrieve project context with `rg`, `rg --files`, `git grep`, and direct file reads. Use logs, traces, tests, and project evidence before forming conclusions.
+- Do not apply a fix until evidence supports the root cause. Do not broaden scope to speculative cleanup.
+- Use unified diff patches for every change.
 
-**Steps**
-1. Parse input, infer scope, and split into issue list (single or multiple).
-2. For each issue in parallel: collect logs/traces and locate code via the configured codebase retrieval policy.
-3. For each issue in parallel: perform root cause analysis; for multi-component chains, decompose the failure chain step by step with evidence.
-4. Build dependency/conflict graph across issues and compute safe fix order.
-5. Verify each issue's root cause against collected evidence; only issues with a verified root cause can move to fix generation.
-6. Spawn one subagent per READY issue to generate `unified diff patch` and regression test with minimal scoped context.
-7. Main agent reviews/merges subagent outputs by dependency order and outputs one batch report with all issue statuses and patches.
-8. Apply merged patches strictly sequentially by dependency order.
-9. Run final verification strictly sequentially by the same dependency order and output verification matrix.
+## Process
 
-**Batch Output**
-```text
-## /abel-diagnose Batch Report
+1. Restate the observed failure and expected behavior. Identify the smallest affected boundary and relevant verification command.
+2. Reproduce the problem when safe. Record the command, environment facts, output, and failure identity. If it cannot be reproduced, distinguish missing evidence from disproven hypotheses.
+3. Trace the failing path through callers, state transitions, data boundaries, and nearby tests. Compare working and failing cases.
+4. Form the smallest falsifiable root-cause hypothesis and test it against the evidence. For multiple issues, identify dependencies or file conflicts before editing.
+5. Red: add or update a focused regression test and run it before the fix; require failure for the verified root cause. If no meaningful executable regression is possible, state why and stop for direction.
+6. Green: apply the smallest fix and rerun the regression test. Preserve unrelated behavior and user-owned state.
+7. Refactor only if needed for clarity, keeping the regression and affected tests green.
 
-### Batch Summary
-Total: {n} | ReadyToFix: {n_ready} | Blocked: {n_blocked}
+## Final Verification
 
-### Issue Results
-- [{id}] Classification: {category}/{severity} | Root Cause: {summary} | Verified: {yes|no} | Subagent: {agent_id|none} | Status: {READY|BLOCKED}
-
-### Patch Queue (dependency order)
-1. [{id}] [subagent:{agent_id}] {file_list}
-{unified_diff_patch}
-
-### Verification Matrix
-- [{id}] Regression: {passed|failed} | Affected Suite: {passed|failed}
-
-### Final Status
-{FIXED|PARTIAL|NEEDS_REVIEW|BLOCKED}
-```
+- Run the regression test, affected suite, and any proportionate broader suite.
+- Review the complete diff for scope, side effects, security, secrets, and runtime state accidentally added to the repository.
+- Report the verified root cause with evidence, modified files, Red/Green results, final verification commands, and residual risks or unresolved issues.
 <!-- ABEL:END -->
