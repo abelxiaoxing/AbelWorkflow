@@ -8,6 +8,19 @@ import {
   resolveExistingPiApiConfig
 } from "../lib/providers/pi.mjs";
 
+async function loadPiCompatibilityHandlers() {
+  const handlers = new Map();
+  const { default: register } = await import(
+    "../extensions/pi-gpt-responses-compat/compat.mjs"
+  );
+  register({
+    on(event, handler) {
+      handlers.set(event, handler);
+    }
+  });
+  return handlers;
+}
+
 test("Pi current-provider config builder preserves existing model overrides and settings defaults", () => {
   const existing = {
     providers: {
@@ -96,9 +109,80 @@ test("Pi extension only applies Responses API payload compatibility", () => {
 });
 
 test("Pi Responses compatibility follows the model API instead of its Provider ID", () => {
-  const content = readFileSync(new URL("../extensions/pi-gpt-responses-compat/index.ts", import.meta.url), "utf8");
+  const content = readFileSync(new URL("../extensions/pi-gpt-responses-compat/compat.mjs", import.meta.url), "utf8");
   assert.match(content, /ctx\.model\?\.api !== "openai-responses"/u);
   assert.doesNotMatch(content, /ctx\.model\?\.provider !== "gpt"/u);
+});
+
+test("Pi Responses compatibility marks streamed upstream failures as retryable", async () => {
+  const handler = (await loadPiCompatibilityHandlers()).get("message_end");
+  assert.equal(typeof handler, "function");
+
+  const message = {
+    role: "assistant",
+    api: "openai-responses",
+    provider: "relay",
+    stopReason: "error",
+    errorMessage: "upstream_error: Upstream request failed"
+  };
+  const context = { model: { api: "openai-responses" } };
+
+  assert.deepEqual(await handler({ message }, context), {
+    message: {
+      ...message,
+      errorMessage: "503 upstream_error: Upstream request failed"
+    }
+  });
+  assert.equal(message.errorMessage, "upstream_error: Upstream request failed");
+
+  for (const errorMessage of [
+    "503 upstream_error: Upstream request failed",
+    "401 upstream_error: invalid_api_key",
+    "upstream_error: 401 Unauthorized",
+    "upstream_error: HTTP 401. Unauthorized",
+    "upstream_error: HTTP/1.0 400 Bad Request",
+    "upstream_error: HTTP/1.1 401 Unauthorized",
+    "upstream_error: HTTP/2 403 Forbidden",
+    "upstream_error: 400; invalid_request",
+    "upstream_error: 403/forbidden",
+    "OpenAI API error (400): upstream_error: invalid_request",
+    "upstream_error: status_code=401 invalid_api_key",
+    "upstream_error: error code: 400 invalid_request",
+    'upstream_error: {"status":403,"message":"forbidden"}',
+    'upstream_error: {"code":401}',
+    'upstream_error: {"code":"401"}',
+    'upstream_error: {"statusCode":401}',
+    'upstream_error: {"statusCode":"401"}'
+  ]) {
+    assert.equal(await handler({ message: { ...message, errorMessage } }, context), undefined);
+  }
+
+  for (const status of [520, 521, 522]) {
+    const errorMessage = `OpenAI API error (${status}): upstream_error: Upstream request failed`;
+    assert.deepEqual(await handler({ message: { ...message, errorMessage } }, context), {
+      message: {
+        ...message,
+        errorMessage: `503 ${errorMessage}`
+      }
+    });
+  }
+  assert.equal(await handler({ message }, { model: { api: "openai-completions" } }), undefined);
+});
+
+test("Pi Responses compatibility normalizes 524 for every supported Pi version", async () => {
+  const handler = (await loadPiCompatibilityHandlers()).get("message_end");
+  const message = {
+    role: "assistant",
+    stopReason: "error",
+    errorMessage: "524 upstream_error: Upstream request failed"
+  };
+
+  assert.deepEqual(await handler({ message }, { model: { api: "openai-responses" } }), {
+    message: {
+      ...message,
+      errorMessage: "503 524 upstream_error: Upstream request failed"
+    }
+  });
 });
 
 test("resolveExistingPiApiConfig reads the current default provider URL and API key", () => {

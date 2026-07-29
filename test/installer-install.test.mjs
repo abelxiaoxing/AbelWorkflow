@@ -3,6 +3,7 @@ import {
   mkdir,
   mkdtemp,
   readFile,
+  realpath,
   rm,
   stat,
   utimes,
@@ -12,13 +13,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import {
-  ensurePiResourcesLinked,
+  ensurePiExtensionsLinked,
   ensureSkillPresent,
   installWorkflow,
   packageVersionFor
 } from "../lib/installer/install.mjs";
-import { hashBytes } from "../lib/utils.mjs";
-import { readInstallMetadata, writeInstallMetadata } from "../lib/installer/state.mjs";
+import { readInstallMetadata } from "../lib/installer/state.mjs";
 
 async function withFixture(run) {
   const root = await mkdtemp(join(tmpdir(), "abelworkflow-install-"));
@@ -34,13 +34,7 @@ async function withFixture(run) {
     piAgentDir: join(homeDir, ".pi", "agent")
   };
   try {
-    await writeFixtureFile(packageRoot, "package.json", `${JSON.stringify({ version: "1.0.0" })}\n`);
-    await writeFixtureFile(paths.workflowTemplateRoot, "AGENTS.md", "policy=Use local codebase retrieval\n");
-    await writeFixtureFile(paths.workflowTemplateRoot, "commands/abel-init.md", "# init\n");
-    await writeFixtureFile(paths.workflowTemplateRoot, "gitignore.template", "tmp/\n");
-    await writeFixtureFile(packageRoot, "README.md", "# AbelWorkflow\n");
-    await writeFixtureFile(packageRoot, "skills/example/SKILL.md", "# Example\n");
-    await writeFixtureFile(packageRoot, "extensions/example/index.ts", "export default {};\n");
+    await writePackageFixture(packageRoot);
     await run({ root, paths });
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -53,15 +47,29 @@ async function writeFixtureFile(root, relativePath, content) {
   await writeFile(target, content, "utf8");
 }
 
-async function withTestPlatform(platform, run) {
-  const previousPlatform = process.env.ABELWORKFLOW_TEST_PLATFORM;
-  process.env.ABELWORKFLOW_TEST_PLATFORM = platform;
-  try {
-    return await run();
-  } finally {
-    if (previousPlatform === undefined) delete process.env.ABELWORKFLOW_TEST_PLATFORM;
-    else process.env.ABELWORKFLOW_TEST_PLATFORM = previousPlatform;
+async function writePackageFixture(packageRoot, {
+  version = "1.0.0",
+  extensionContent = "export default {};\n",
+  includeExtension = true
+} = {}) {
+  const workflowRoot = join(packageRoot, "lib", "templates", "workflow");
+  await writeFixtureFile(packageRoot, "package.json", `${JSON.stringify({ version })}\n`);
+  await writeFixtureFile(workflowRoot, "AGENTS.md", "policy=Use local codebase retrieval\n");
+  await writeFixtureFile(workflowRoot, "commands/abel-init.md", "# init\n");
+  await writeFixtureFile(workflowRoot, "gitignore.template", "tmp/\n");
+  await writeFixtureFile(packageRoot, "README.md", "# AbelWorkflow\n");
+  await writeFixtureFile(packageRoot, "skills/example/SKILL.md", "# Example\n");
+  if (includeExtension) {
+    await writeFixtureFile(packageRoot, "extensions/example/index.ts", extensionContent);
   }
+}
+
+function withPackageRoot(paths, packageRoot) {
+  return {
+    ...paths,
+    packageRoot,
+    workflowTemplateRoot: join(packageRoot, "lib", "templates", "workflow")
+  };
 }
 
 test("package version lookup trusts only a valid schema v2 value", async () => {
@@ -111,6 +119,70 @@ test("installWorkflow returns a complete report, writes metadata last, and repea
     assert.deepEqual(second.linked, []);
     assert.equal((await stat(metadataPath)).mtimeMs, fixedTime.getTime());
     assert.deepEqual(await readInstallMetadata(paths), metadata);
+  });
+});
+
+test("installWorkflow redirects a managed Pi extension when packageRoot changes", async () => {
+  await withFixture(async ({ paths, root }) => {
+    await installWorkflow({ paths, relinkOnly: false, force: false });
+    const nextRoot = join(root, "source-next");
+    await writePackageFixture(nextRoot, {
+      version: "2.0.0",
+      extensionContent: "export default 'next';\n"
+    });
+    await rm(paths.packageRoot, { recursive: true, force: true });
+    const nextPaths = withPackageRoot(paths, nextRoot);
+    const target = join(paths.piAgentDir, "extensions/example");
+    const nextSource = join(paths.agentsDir, "extensions/example");
+
+    const result = await installWorkflow({ paths: nextPaths, relinkOnly: false, force: false });
+
+    assert.equal(result.conflicts.includes(target), false);
+    assert.equal(await realpath(target), await realpath(nextSource));
+    assert.equal(await readFile(join(target, "index.ts"), "utf8"), "export default 'next';\n");
+    const metadata = await readInstallMetadata(nextPaths);
+    assert.equal(metadata.linkedTargets[target].sourcePath, nextSource);
+  });
+});
+
+test("installWorkflow removes an owned Pi extension missing from the next packageRoot", async () => {
+  await withFixture(async ({ paths, root }) => {
+    await installWorkflow({ paths, relinkOnly: false, force: false });
+    const nextRoot = join(root, "source-next");
+    await writePackageFixture(nextRoot, { version: "2.0.0", includeExtension: false });
+    await rm(paths.packageRoot, { recursive: true, force: true });
+    const nextPaths = withPackageRoot(paths, nextRoot);
+    const target = join(paths.piAgentDir, "extensions/example");
+
+    const result = await installWorkflow({ paths: nextPaths, relinkOnly: false, force: false });
+
+    assert.ok(result.removed.includes(target));
+    await assert.rejects(stat(target), (error) => error.code === "ENOENT");
+    const metadata = await readInstallMetadata(nextPaths);
+    assert.equal(Object.hasOwn(metadata.linkedTargets, target), false);
+  });
+});
+
+test("Pi extension reconciliation preserves a user-modified target across packageRoot changes", async () => {
+  await withFixture(async ({ paths, root }) => {
+    await installWorkflow({ paths, relinkOnly: false, force: false });
+    const target = join(paths.piAgentDir, "extensions/example");
+    await rm(target, { recursive: true, force: true });
+    await writeFixtureFile(target, "index.ts", "user extension\n");
+    const nextRoot = join(root, "source-next");
+    await writePackageFixture(nextRoot, { version: "2.0.0" });
+    const nextPaths = withPackageRoot(paths, nextRoot);
+
+    const result = await installWorkflow({
+      paths: nextPaths,
+      relinkOnly: false,
+      force: false
+    });
+
+    assert.ok(result.conflicts.includes(target));
+    assert.equal(await readFile(join(target, "index.ts"), "utf8"), "user extension\n");
+    const metadata = await readInstallMetadata(nextPaths);
+    assert.equal(metadata.linkedTargets[target].sourcePath, join(paths.agentsDir, "extensions/example"));
   });
 });
 
@@ -176,16 +248,69 @@ test("ensureSkillPresent removes stale files only within the requested skill", a
   });
 });
 
-test("ensurePiResourcesLinked returns the incremental sync report", async () => {
+test("ensurePiExtensionsLinked links package extensions without workflow sync", async () => {
   await withFixture(async ({ paths }) => {
-    const first = await ensurePiResourcesLinked(paths);
-    const second = await ensurePiResourcesLinked(paths);
+    const first = await ensurePiExtensionsLinked(paths);
+    const second = await ensurePiExtensionsLinked(paths);
 
-    assert.ok(first.created.length > 0);
-    assert.ok(first.linked.length > 0);
+    assert.deepEqual(first.created, ["extensions/example/index.ts"]);
+    assert.deepEqual(first.linked, [join(paths.piAgentDir, "extensions/example")]);
     assert.deepEqual(second.created, []);
     assert.deepEqual(second.updated, []);
-    assert.ok(second.unchanged.length > 0);
+    assert.deepEqual(second.unchanged, [
+      "extensions/example/index.ts",
+      join(paths.piAgentDir, "extensions/example")
+    ]);
+
+    for (const path of [
+      join(paths.agentsDir, "AGENTS.md"),
+      join(paths.agentsDir, "commands/abel-init.md"),
+      join(paths.agentsDir, "skills/example/SKILL.md"),
+      join(paths.piAgentDir, "AGENTS.md"),
+      join(paths.piAgentDir, "prompts/abel-init.md"),
+      join(paths.piAgentDir, "skills/example/SKILL.md")
+    ]) {
+      await assert.rejects(stat(path), (error) => error.code === "ENOENT");
+    }
+
+    const metadata = await readInstallMetadata(paths);
+    assert.deepEqual(Object.keys(metadata.managedFiles), ["extensions/example/index.ts"]);
+    assert.equal(metadata.workflowInstalled, undefined);
+    assert.deepEqual(Object.keys(metadata.linkedTargets), [
+      join(paths.piAgentDir, "extensions/example")
+    ]);
+    assert.equal(
+      metadata.linkedTargets[join(paths.piAgentDir, "extensions/example")].sourcePath,
+      join(paths.agentsDir, "extensions/example")
+    );
+  });
+});
+
+test("installed Pi extensions survive removal of packageRoot", async () => {
+  await withFixture(async ({ paths }) => {
+    await installWorkflow({ paths, relinkOnly: false, force: false });
+    const target = join(paths.piAgentDir, "extensions/example/index.ts");
+
+    await rm(paths.packageRoot, { recursive: true, force: true });
+
+    assert.equal(await readFile(target, "utf8"), "export default {};\n");
+    assert.equal(
+      await realpath(join(paths.piAgentDir, "extensions/example")),
+      await realpath(join(paths.agentsDir, "extensions/example"))
+    );
+  });
+});
+
+test("Pi extension-only setup does not satisfy the relink-only deployment precondition", async () => {
+  await withFixture(async ({ paths }) => {
+    await ensurePiExtensionsLinked(paths);
+
+    await assert.rejects(installWorkflow({
+      paths,
+      relinkOnly: true,
+      force: false
+    }), /install first/u);
+    assert.equal((await stat(join(paths.piAgentDir, "extensions/example"))).isDirectory(), true);
   });
 });
 
@@ -228,77 +353,44 @@ test("relink-only requires an existing deployment and does not create it", async
   });
 });
 
-test("relink-only does not infer v1 ownership or later delete unknown files", async () => {
+test("relink-only accepts a current managed deployment", async () => {
   await withFixture(async ({ paths }) => {
-    const legacyCommand = join(paths.agentsDir, "commands", "removed.md");
-    await writeFixtureFile(paths.agentsDir, "AGENTS.md", "legacy agents\n");
-    await writeFixtureFile(paths.agentsDir, "commands/removed.md", "legacy command\n");
-    await writeInstallMetadata(paths, {
-      package: "abelworkflow",
-      features: { augmentContextEngine: false },
-      managedChildren: { commands: ["removed.md"] },
-      managedClaudePermissions: [],
-      linkedTargets: {}
-    });
-
-    await installWorkflow({
-      paths,
-      relinkOnly: true,
-      force: false
-    });
-
-    const migrated = await readInstallMetadata(paths);
-    assert.equal(migrated.schemaVersion, 2);
-    assert.deepEqual(migrated.managedFiles, {});
-    assert.equal(Object.hasOwn(migrated, "managedChildren"), false);
-    assert.equal(Object.hasOwn(migrated, "features"), false);
-    assert.equal(await readFile(join(paths.agentsDir, "AGENTS.md"), "utf8"), "legacy agents\n");
-    assert.equal(await readFile(legacyCommand, "utf8"), "legacy command\n");
-
-    const installed = await installWorkflow({
-      paths,
-      relinkOnly: false,
-      force: false
-    });
-
-    assert.ok(installed.conflicts.includes("AGENTS.md"));
-    assert.equal(installed.removed.includes("commands/removed.md"), false);
-    assert.equal(await readFile(join(paths.agentsDir, "AGENTS.md"), "utf8"), "legacy agents\n");
-    assert.equal(await readFile(legacyCommand, "utf8"), "legacy command\n");
-  });
-});
-
-test("relink-only upgrades identical Windows v1 copies with target hashes", {
-  concurrency: false
-}, async () => {
-  await withTestPlatform("win32", () => withFixture(async ({ paths }) => {
-    const source = join(paths.agentsDir, "AGENTS.md");
-    const target = join(paths.homeDir, ".codex", "AGENTS.md");
-    await writeFixtureFile(paths.agentsDir, "AGENTS.md", "managed\n");
-    await writeFixtureFile(paths.homeDir, ".codex/AGENTS.md", "managed\n");
-    await writeInstallMetadata(paths, {
-      package: "abelworkflow",
-      features: { augmentContextEngine: false },
-      linkedTargets: {
-        [target]: { sourcePath: source, kind: "file", mode: "copy" }
-      }
-    });
+    await installWorkflow({ paths, relinkOnly: false, force: false });
 
     const result = await installWorkflow({
       paths,
       relinkOnly: true,
       force: false
     });
-    const metadata = await readInstallMetadata(paths);
 
-    assert.ok(result.unchanged.includes(target));
-    assert.equal(metadata.schemaVersion, 2);
-    assert.deepEqual(metadata.linkedTargets[target], {
-      sourcePath: source,
-      kind: "file",
-      mode: "copy",
-      targetHash: hashBytes(Buffer.from("managed\n"))
+    assert.deepEqual(result.conflicts, []);
+    assert.ok(result.unchanged.includes(join(paths.homeDir, ".codex", "AGENTS.md")));
+  });
+});
+
+test("relink-only accepts a complete deployment with a preserved AGENTS.md", async () => {
+  await withFixture(async ({ paths }) => {
+    const codexAgents = join(paths.homeDir, ".codex", "AGENTS.md");
+    await writeFixtureFile(paths.agentsDir, "AGENTS.md", "custom policy\n");
+
+    const installed = await installWorkflow({
+      paths,
+      relinkOnly: false,
+      force: false
     });
-    assert.equal(await readFile(target, "utf8"), "managed\n");
-  }));
+    const metadata = await readInstallMetadata(paths);
+    assert.ok(installed.conflicts.includes("AGENTS.md"));
+    assert.equal(Object.hasOwn(metadata.managedFiles, "AGENTS.md"), false);
+    assert.equal(metadata.workflowInstalled, true);
+    await rm(codexAgents);
+
+    const relinked = await installWorkflow({
+      paths,
+      relinkOnly: true,
+      force: false
+    });
+
+    assert.ok(relinked.linked.includes(codexAgents));
+    assert.equal(await readFile(codexAgents, "utf8"), "custom policy\n");
+  });
 });

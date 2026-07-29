@@ -74,6 +74,7 @@ test("npm pack contains required runtime files and excludes development or user 
     "README.md",
     "bin/abelworkflow.mjs",
     "extensions/pi-gpt-responses-compat/index.ts",
+    "extensions/pi-gpt-responses-compat/compat.mjs",
     "lib/cli/main.mjs",
     "lib/templates/workflow/AGENTS.md",
     "lib/templates/workflow/gitignore.template",

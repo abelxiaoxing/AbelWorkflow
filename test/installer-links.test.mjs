@@ -51,11 +51,11 @@ async function withTestPlatform(platform, run) {
 async function createProviderSources(paths) {
   await mkdir(join(paths.agentsDir, "commands"), { recursive: true });
   await mkdir(join(paths.agentsDir, "skills", "example"), { recursive: true });
-  await mkdir(join(paths.agentsDir, "extensions", "example"), { recursive: true });
+  await mkdir(join(paths.packageRoot, "extensions", "example"), { recursive: true });
   await writeFile(join(paths.agentsDir, "AGENTS.md"), "agents\n", "utf8");
   await writeFile(join(paths.agentsDir, "commands", "abel-init.md"), "init\n", "utf8");
   await writeFile(join(paths.agentsDir, "skills", "example", "SKILL.md"), "skill\n", "utf8");
-  await writeFile(join(paths.agentsDir, "extensions", "example", "index.ts"), "extension\n", "utf8");
+  await writeFile(join(paths.packageRoot, "extensions", "example", "index.ts"), "extension\n", "utf8");
 }
 
 const providerRootCases = [
@@ -545,6 +545,73 @@ test("provider links reject non-directory roots without replacing them", async (
       );
       assert.equal(await readFile(blockedRoot, "utf8"), "user file\n");
     }
+  });
+});
+
+test("Pi validates the extensions container before writing other targets", async () => {
+  await withTempDir(async (root) => {
+    for (const conflictType of ["file", "symlink"]) {
+      const caseRoot = join(root, conflictType);
+      const paths = createPaths({
+        homeDir: join(caseRoot, "home"),
+        agentsDir: join(caseRoot, "deploy"),
+        packageRoot: join(caseRoot, "source")
+      });
+      const piAgentDir = join(paths.homeDir, ".pi", "agent");
+      const agentsTarget = join(piAgentDir, "AGENTS.md");
+      const extensionsTarget = join(piAgentDir, "extensions");
+      await createProviderSources(paths);
+      await mkdir(piAgentDir, { recursive: true });
+      await writeFile(agentsTarget, "user agents\n", "utf8");
+      if (conflictType === "file") {
+        await writeFile(extensionsTarget, "user extensions\n", "utf8");
+      } else {
+        const outside = join(caseRoot, "outside");
+        await mkdir(outside, { recursive: true });
+        await symlink(outside, extensionsTarget, process.platform === "win32" ? "junction" : "dir");
+      }
+
+      await assert.rejects(
+        linkPi(paths, {}, { force: true }),
+        /Managed container conflict/u
+      );
+      assert.equal(await readFile(agentsTarget, "utf8"), "user agents\n");
+      assert.deepEqual((await readdir(piAgentDir)).sort(), ["AGENTS.md", "extensions"]);
+    }
+  });
+});
+
+test("Pi preflights every container before migrating legacy links", async () => {
+  await withTempDir(async (root) => {
+    const paths = createPaths({
+      homeDir: join(root, "home"),
+      agentsDir: join(root, "deploy"),
+      packageRoot: join(root, "source")
+    });
+    const piAgentDir = join(paths.homeDir, ".pi", "agent");
+    const extensionsSource = join(paths.agentsDir, "extensions");
+    const extensionsTarget = join(piAgentDir, "extensions");
+    await createProviderSources(paths);
+    await mkdir(join(extensionsSource, "example"), { recursive: true });
+    await writeFile(join(extensionsSource, "example", "index.ts"), "extension\n", "utf8");
+    await mkdir(piAgentDir, { recursive: true });
+    await symlink(
+      extensionsSource,
+      extensionsTarget,
+      process.platform === "win32" ? "junction" : "dir"
+    );
+    await writeFile(join(piAgentDir, "skills"), "user skills\n", "utf8");
+
+    await assert.rejects(
+      linkPi(paths, {}, { force: true }),
+      /Managed container conflict/u
+    );
+
+    assert.equal((await lstat(extensionsTarget)).isSymbolicLink(), true);
+    assert.equal(
+      await readFile(join(extensionsTarget, "example", "index.ts"), "utf8"),
+      "extension\n"
+    );
   });
 });
 

@@ -38,7 +38,7 @@ function copySourceInstallFixture(agentsDir) {
   symlinkSync(new URL("node_modules", repoRoot), join(agentsDir, "node_modules"), "dir");
 }
 
-test("package-root install copies Pi extensions into agents dir and links them", () => {
+test("package-root install deploys Pi extensions to the persistent agents dir", () => {
   const homeDir = mkdtempAgentsHome();
   try {
     const result = spawnSync(process.execPath, ["bin/abelworkflow.mjs", "install"], {
@@ -53,12 +53,15 @@ test("package-root install copies Pi extensions into agents dir and links them",
     });
 
     assert.equal(result.status, 0, result.stderr || result.stdout);
-    const managedExtension = readFileSync(join(homeDir, ".agents", "extensions", "pi-gpt-responses-compat", "index.ts"), "utf8");
-    const linkedExtension = readFileSync(join(homeDir, ".pi", "agent", "extensions", "pi-gpt-responses-compat", "index.ts"), "utf8");
+    const extensionPath = join(homeDir, ".pi", "agent", "extensions", "pi-gpt-responses-compat");
+    const linkedExtension = readFileSync(join(extensionPath, "index.ts"), "utf8");
+    const compatibility = readFileSync(join(extensionPath, "compat.mjs"), "utf8");
 
-    assert.match(managedExtension, /before_provider_request/u);
-    assert.match(linkedExtension, /before_provider_request/u);
-    assert.doesNotMatch(linkedExtension, /globalThis\.fetch|rejectUnauthorized/u);
+    assert.equal(existsSync(join(homeDir, ".agents", "extensions")), true);
+    assert.equal(lstatSync(extensionPath).isSymbolicLink(), true);
+    assert.match(linkedExtension, /compat\.mjs/u);
+    assert.match(compatibility, /before_provider_request/u);
+    assert.doesNotMatch(compatibility, /globalThis\.fetch|rejectUnauthorized/u);
   } finally {
     rmSync(homeDir, { recursive: true, force: true });
   }
@@ -128,55 +131,6 @@ test("install preserves an unknown self-referential managed command symlink", {
 
     assert.equal(result.status, 0, result.stderr || result.stdout);
     assert.ok(lstatSync(commandPath).isSymbolicLink());
-  } finally {
-    rmSync(homeDir, { recursive: true, force: true });
-  }
-});
-
-test("package-root install preserves unknown legacy Pi files while adding the managed directory", () => {
-  const homeDir = mkdtempAgentsHome();
-  const agentsDir = join(homeDir, ".agents");
-  const legacySource = join(agentsDir, "extensions", "pi-gpt-responses-compat.ts");
-  const legacyTarget = join(homeDir, ".pi", "agent", "extensions", "pi-gpt-responses-compat.ts");
-  const userExtension = "export default function userExtension() {}\n";
-  try {
-    mkdirSync(join(agentsDir, "extensions"), { recursive: true });
-    mkdirSync(join(homeDir, ".pi", "agent", "extensions"), { recursive: true });
-    writeFileSync(legacySource, "export default function () {}\n", "utf8");
-    writeFileSync(legacyTarget, userExtension, "utf8");
-    writeFileSync(join(agentsDir, ".abelworkflow-install.json"), `${JSON.stringify({
-      managedChildren: { extensions: ["pi-gpt-responses-compat.ts"] },
-      linkedTargets: {
-        [legacyTarget]: {
-          sourcePath: legacySource,
-          kind: "file",
-          mode: "copy"
-        }
-      }
-    }, null, 2)}\n`, "utf8");
-
-    const result = spawnSync(process.execPath, ["bin/abelworkflow.mjs", "install"], {
-      cwd: new URL("../", import.meta.url),
-      env: {
-        ...process.env,
-        HOME: homeDir,
-        USERPROFILE: homeDir,
-        NO_COLOR: "1"
-      },
-      encoding: "utf8"
-    });
-
-    assert.equal(result.status, 0, result.stderr || result.stdout);
-    assert.equal(readFileSync(legacySource, "utf8"), "export default function () {}\n");
-    assert.equal(readFileSync(legacyTarget, "utf8"), userExtension);
-    assert.match(readFileSync(join(
-      homeDir,
-      ".pi",
-      "agent",
-      "extensions",
-      "pi-gpt-responses-compat",
-      "index.ts"
-    ), "utf8"), /before_provider_request/u);
   } finally {
     rmSync(homeDir, { recursive: true, force: true });
   }

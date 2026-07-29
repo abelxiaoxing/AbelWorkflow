@@ -78,7 +78,7 @@ node .\bin\abelworkflow.mjs install --agents-dir "$HOME\.agents"
 | 工作流 AGENTS 模板 | `~/.claude/CLAUDE.md` | `~/.codex/AGENTS.md` | `~/.pi/agent/AGENTS.md` |
 | `skills/<skill>/` | `~/.claude/skills/<skill>/` | `~/.codex/skills/<skill>/` | `~/.pi/agent/skills/<skill>/` |
 | `abel-*.md` 命令 | `~/.claude/commands/` | `~/.codex/prompts/` | `~/.pi/agent/prompts/` |
-| `extensions/*` | — | — | `~/.pi/agent/extensions/` |
+| `extensions/*` | — | — | `~/.agents/extensions/` → `~/.pi/agent/extensions/` |
 
 ## 自签名 HTTPS 中转
 

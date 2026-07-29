@@ -92,7 +92,12 @@ test("asset sync copies immutable templates and never manages user state", async
       readFile(join(paths.agentsDir, "gitignore.template")),
       (error) => error.code === "ENOENT"
     );
+    assert.equal(
+      await readFile(join(paths.agentsDir, "extensions/example/index.ts"), "utf8"),
+      "export default {};\n"
+    );
     assert.equal(Object.hasOwn(result.managedFiles, ".skill-lock.json"), false);
+    assert.equal(Object.hasOwn(result.managedFiles, "extensions/example/index.ts"), true);
     assert.ok(result.report.created.includes("AGENTS.md"));
   });
 });
