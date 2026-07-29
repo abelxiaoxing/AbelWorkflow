@@ -1,6 +1,6 @@
 # AbelWorkflow
 
-AbelWorkflow 为 Codex、Claude Code 和 Pi 部署统一的 Skills、工作流命令与 Agent 配置。
+AbelWorkflow 为 Codex、Claude Code 和 Pi 部署统一的 Skills、工作流命令、Agent 配置与 Pi Extensions。
 
 ## 环境要求
 
@@ -83,6 +83,7 @@ python -m pip install -r skills/grok-search/requirements.txt
 | 工作流 AGENTS 模板 | `~/.claude/CLAUDE.md` | `~/.codex/AGENTS.md` | `~/.pi/agent/AGENTS.md` |
 | `skills/<skill>/` | `~/.claude/skills/<skill>/` | `~/.codex/skills/<skill>/` | `~/.pi/agent/skills/<skill>/` |
 | `abel-*.md` 命令 | `~/.claude/commands/` | `~/.codex/prompts/` | `~/.pi/agent/prompts/` |
+| `extensions/*` | — | — | `~/.agents/extensions/` → `~/.pi/agent/extensions/` |
 
 ## 自签名 HTTPS 中转
 

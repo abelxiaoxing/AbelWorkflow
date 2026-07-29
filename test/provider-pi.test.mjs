@@ -15,7 +15,7 @@ import {
   resolveExistingPiApiConfig
 } from "../lib/providers/pi.mjs";
 
-test("Pi models config rebuilds only abelworkflow from explicit routing and model identity", () => {
+test("Pi Responses models config follows the required provider and model capabilities", () => {
   const current = {
     schemaVersion: 7,
     providers: {
@@ -42,6 +42,7 @@ test("Pi models config rebuilds only abelworkflow from explicit routing and mode
   const next = buildPiModelsConfig(current, {
     baseUrl: "https://relay.example/v1",
     api: "openai-responses",
+    apiKey: "relay-key",
     modelIds: ["existing", "new-model"]
   });
 
@@ -50,10 +51,57 @@ test("Pi models config rebuilds only abelworkflow from explicit routing and mode
   assert.deepEqual(next.providers.abelworkflow, {
     baseUrl: "https://relay.example/v1",
     api: "openai-responses",
+    apiKey: "relay-key",
+    compat: { supportsDeveloperRole: false },
     models: [
-      { id: "existing", name: "Existing" },
-      { id: "new-model", name: "new-model" }
+      {
+        id: "existing",
+        name: "Existing",
+        reasoning: true,
+        input: ["text", "image"],
+        thinkingLevelMap: {
+          off: null,
+          minimal: null,
+          low: null,
+          medium: null,
+          high: null,
+          xhigh: null,
+          max: "max"
+        },
+        contextWindow: 262144,
+        maxTokens: 131072
+      },
+      {
+        id: "new-model",
+        name: "new-model",
+        reasoning: true,
+        input: ["text", "image"],
+        thinkingLevelMap: {
+          off: null,
+          minimal: null,
+          low: null,
+          medium: null,
+          high: null,
+          xhigh: null,
+          max: "max"
+        },
+        contextWindow: 262144,
+        maxTokens: 131072
+      }
     ]
+  });
+});
+
+test("Pi Chat Completions models config keeps the minimal existing shape", () => {
+  assert.deepEqual(buildPiModelsConfig({}, {
+    baseUrl: "https://relay.example/v1",
+    api: "openai-completions",
+    apiKey: "relay-key",
+    modelIds: ["model"]
+  }).providers.abelworkflow, {
+    baseUrl: "https://relay.example/v1",
+    api: "openai-completions",
+    models: [{ id: "model", name: "model" }]
   });
 });
 
@@ -119,7 +167,7 @@ test("Pi existing config reads only the dedicated provider", () => {
   });
 });
 
-test("configurePiApi creates only abelworkflow without deployment callbacks or guessed fields", async () => {
+test("configurePiApi deploys Extensions before creating only abelworkflow", async () => {
   const root = await mkdtemp(join(tmpdir(), "abelworkflow-provider-pi-"));
   const agentDir = join(root, ".pi", "agent");
   const paths = {
@@ -129,9 +177,14 @@ test("configurePiApi creates only abelworkflow without deployment callbacks or g
     piSettingsPath: join(agentDir, "settings.json")
   };
   const answers = ["https://relay.example/v1/responses", "model-a,model-b", "model-b"];
+  let extensionsPresent = false;
 
   try {
-    await configurePiApi(paths, {
+    await configurePiApi(paths, async (inputPaths, continuation) => {
+      assert.equal(inputPaths, paths);
+      extensionsPresent = true;
+      return continuation(async () => {});
+    }, {
       assertNotCancelled: () => {},
       passwordOrExisting: async () => "relay-key",
       selectOrCancel: async () => assert.fail("endpoint should infer the API")
@@ -143,6 +196,7 @@ test("configurePiApi creates only abelworkflow without deployment callbacks or g
       }
     });
 
+    assert.equal(extensionsPresent, true);
     assert.deepEqual(JSON.parse(await readFile(paths.piAuthPath, "utf8")), {
       abelworkflow: { type: "api_key", key: "relay-key" }
     });
@@ -155,13 +209,83 @@ test("configurePiApi creates only abelworkflow without deployment callbacks or g
         abelworkflow: {
           baseUrl: "https://relay.example/v1",
           api: "openai-responses",
+          apiKey: "relay-key",
+          compat: { supportsDeveloperRole: false },
           models: [
-            { id: "model-a", name: "model-a" },
-            { id: "model-b", name: "model-b" }
+            {
+              id: "model-a",
+              name: "model-a",
+              reasoning: true,
+              input: ["text", "image"],
+              thinkingLevelMap: {
+                off: null,
+                minimal: null,
+                low: null,
+                medium: null,
+                high: null,
+                xhigh: null,
+                max: "max"
+              },
+              contextWindow: 262144,
+              maxTokens: 131072
+            },
+            {
+              id: "model-b",
+              name: "model-b",
+              reasoning: true,
+              input: ["text", "image"],
+              thinkingLevelMap: {
+                off: null,
+                minimal: null,
+                low: null,
+                medium: null,
+                high: null,
+                xhigh: null,
+                max: "max"
+              },
+              contextWindow: 262144,
+              maxTokens: 131072
+            }
           ]
         }
       }
     });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("configurePiApi does not write configuration after its deployment guard expires", async () => {
+  const root = await mkdtemp(join(tmpdir(), "abelworkflow-provider-pi-guard-"));
+  const agentDir = join(root, ".pi", "agent");
+  const paths = {
+    homeDir: root,
+    piAuthPath: join(agentDir, "auth.json"),
+    piModelsPath: join(agentDir, "models.json"),
+    piSettingsPath: join(agentDir, "settings.json")
+  };
+  const answers = ["https://relay.example/v1/responses", "model", "model"];
+  let guardCalls = 0;
+
+  try {
+    await assert.rejects(configurePiApi(paths, async (_paths, continuation) => continuation(async () => {
+      guardCalls += 1;
+      if (guardCalls > 1) throw new Error("Deployment root changed");
+    }), {
+      assertNotCancelled: () => {},
+      passwordOrExisting: async () => "relay-key",
+      selectOrCancel: async () => assert.fail("endpoint should infer the API")
+    }, {
+      text: async ({ validate }) => {
+        const answer = answers.shift();
+        assert.equal(validate(answer), undefined);
+        return answer;
+      }
+    }), /Deployment root changed/u);
+
+    for (const path of [paths.piAuthPath, paths.piModelsPath, paths.piSettingsPath]) {
+      await assert.rejects(readFile(path), (error) => error.code === "ENOENT");
+    }
   } finally {
     await rm(root, { recursive: true, force: true });
   }

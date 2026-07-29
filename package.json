@@ -21,6 +21,7 @@
   },
   "files": [
     "bin",
+    "extensions",
     "lib",
     "README.md",
     "skills/context7-auto-research/.env.example",

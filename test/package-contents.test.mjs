@@ -48,6 +48,7 @@ test("package configuration has one runtime-only publication boundary", () => {
 
   for (const path of [
     "bin",
+    "extensions",
     "lib",
     "README.md",
     "skills/dev-browser/dist",
@@ -74,6 +75,8 @@ test("npm pack contains required runtime files and excludes development or user 
     "LICENSE",
     "README.md",
     "bin/abelworkflow.mjs",
+    "extensions/gpt-responses-compat.ts",
+    "extensions/k2think-compat.ts",
     "lib/cli/main.mjs",
     "lib/templates/workflow/AGENTS.md",
     "lib/templates/workflow/gitignore.template",

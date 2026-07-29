@@ -15,6 +15,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import {
+  ensurePiExtensionsPresent,
   ensureSkillPresent,
   installWorkflow,
   packageVersionFor
@@ -58,6 +59,8 @@ async function writePackageFixture(packageRoot, {
   await writeFixtureFile(workflowRoot, "gitignore.template", "tmp/\n");
   await writeFixtureFile(packageRoot, "README.md", "# AbelWorkflow\n");
   await writeFixtureFile(packageRoot, "skills/example/SKILL.md", "# Example\n");
+  await writeFixtureFile(packageRoot, "extensions/gpt-responses-compat.ts", "export default {};\n");
+  await writeFixtureFile(packageRoot, "extensions/k2think-compat.ts", "export default {};\n");
 }
 
 test("package version lookup trusts only a valid schema v2 value", async () => {
@@ -105,6 +108,93 @@ test("installWorkflow returns a complete report, writes metadata last, and repea
     assert.deepEqual(second.linked, []);
     assert.equal((await stat(metadataPath)).mtimeMs, fixedTime.getTime());
     assert.deepEqual(await readInstallMetadata(paths), metadata);
+  });
+});
+
+test("installWorkflow deploys and links managed Pi extensions", async () => {
+  await withFixture(async ({ paths }) => {
+    const report = await installWorkflow({ paths, force: false });
+    const extensionTargets = ["gpt-responses-compat.ts", "k2think-compat.ts"]
+      .map((name) => join(paths.piAgentDir, "extensions", name));
+
+    assert.deepEqual(report.created.filter((path) => path.startsWith("extensions/")), [
+      "extensions/gpt-responses-compat.ts",
+      "extensions/k2think-compat.ts"
+    ]);
+    for (const extensionTarget of extensionTargets) {
+      assert.ok(report.linked.includes(extensionTarget));
+      assert.equal(await readFile(extensionTarget, "utf8"), "export default {};\n");
+    }
+  });
+});
+
+test("ensurePiExtensionsPresent deploys only Extensions and keeps its guard live", async () => {
+  await withFixture(async ({ paths }) => {
+    let guarded = false;
+    const report = await ensurePiExtensionsPresent(paths, async (currentReport, guard) => {
+      await guard();
+      guarded = true;
+      return currentReport;
+    });
+
+    assert.equal(guarded, true);
+    assert.deepEqual(report.created, [
+      "extensions/gpt-responses-compat.ts",
+      "extensions/k2think-compat.ts"
+    ]);
+    assert.deepEqual(report.linked, [
+      join(paths.piAgentDir, "extensions/gpt-responses-compat.ts"),
+      join(paths.piAgentDir, "extensions/k2think-compat.ts")
+    ]);
+    await assert.rejects(
+      stat(join(paths.agentsDir, "AGENTS.md")),
+      (error) => error.code === "ENOENT"
+    );
+    await assert.rejects(
+      stat(join(paths.piAgentDir, "AGENTS.md")),
+      (error) => error.code === "ENOENT"
+    );
+  });
+});
+
+test("ensurePiExtensionsPresent replaces the removed directory extension with current file extensions", async () => {
+  await withFixture(async ({ paths }) => {
+    const oldSource = join(paths.agentsDir, "extensions/pi-gpt-responses-compat");
+    const oldTarget = join(paths.piAgentDir, "extensions/pi-gpt-responses-compat");
+    await mkdir(oldSource, { recursive: true });
+    await mkdir(join(oldTarget, ".."), { recursive: true });
+    await symlink(oldSource, oldTarget, process.platform === "win32" ? "junction" : "dir");
+    await writeInstallMetadata(paths, {
+      schemaVersion: 2,
+      packageVersion: "1.0.0",
+      workflowInstalled: true,
+      managedFiles: {},
+      managedCodexAgentFiles: {},
+      linkedTargets: {
+        [oldTarget]: { sourcePath: oldSource, kind: "dir", mode: "symlink" }
+      }
+    });
+
+    const report = await ensurePiExtensionsPresent(paths);
+
+    assert.deepEqual(report.created, [
+      "extensions/gpt-responses-compat.ts",
+      "extensions/k2think-compat.ts"
+    ]);
+    assert.ok(report.removed.includes(oldTarget));
+    for (const name of ["gpt-responses-compat.ts", "k2think-compat.ts"]) {
+      const target = join(paths.piAgentDir, "extensions", name);
+      assert.ok(report.linked.includes(target));
+      assert.equal(await readFile(target, "utf8"), "export default {};\n");
+    }
+    await assert.rejects(stat(oldTarget), (error) => error.code === "ENOENT");
+    const metadata = await readInstallMetadata(paths);
+    assert.equal(metadata.workflowInstalled, true);
+    assert.deepEqual(Object.keys(metadata.managedFiles), [
+      "extensions/gpt-responses-compat.ts",
+      "extensions/k2think-compat.ts"
+    ]);
+    assert.equal(Object.hasOwn(metadata.linkedTargets, oldTarget), false);
   });
 });
 

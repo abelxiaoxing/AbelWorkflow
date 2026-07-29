@@ -43,6 +43,8 @@ async function withFixture(run) {
     await writeFixtureFile(packageRoot, "README.md", "# AbelWorkflow\n");
     await writeFixtureFile(packageRoot, "skills/example/SKILL.md", "# Example\n");
     await writeFixtureFile(packageRoot, "skills/example/gitignore.template", ".env\n");
+    await writeFixtureFile(packageRoot, "extensions/gpt-responses-compat.ts", "export default {};\n");
+    await writeFixtureFile(packageRoot, "extensions/k2think-compat.ts", "export default {};\n");
     await writeFixtureFile(packageRoot, ".skill-lock.json", "{\"source\":true}\n");
     await run({ root, paths });
   } finally {
@@ -87,11 +89,21 @@ test("asset sync copies immutable templates and never manages user state", async
       await readFile(join(paths.agentsDir, "skills/example/.gitignore"), "utf8"),
       ".env\n"
     );
+    assert.equal(
+      await readFile(join(paths.agentsDir, "extensions/gpt-responses-compat.ts"), "utf8"),
+      "export default {};\n"
+    );
+    assert.equal(
+      await readFile(join(paths.agentsDir, "extensions/k2think-compat.ts"), "utf8"),
+      "export default {};\n"
+    );
     await assert.rejects(
       readFile(join(paths.agentsDir, "gitignore.template")),
       (error) => error.code === "ENOENT"
     );
     assert.equal(Object.hasOwn(result.managedFiles, ".skill-lock.json"), false);
+    assert.equal(Object.hasOwn(result.managedFiles, "extensions/gpt-responses-compat.ts"), true);
+    assert.equal(Object.hasOwn(result.managedFiles, "extensions/k2think-compat.ts"), true);
     assert.ok(result.report.created.includes("AGENTS.md"));
   });
 });
