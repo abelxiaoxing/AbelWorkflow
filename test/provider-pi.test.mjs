@@ -61,11 +61,11 @@ test("Pi Responses models config follows the required provider and model capabil
         input: ["text", "image"],
         thinkingLevelMap: {
           off: null,
-          minimal: null,
+          minimal: "low",
           low: null,
           medium: null,
           high: null,
-          xhigh: null,
+          xhigh: "xhigh",
           max: "max"
         },
         contextWindow: 262144,
@@ -78,11 +78,11 @@ test("Pi Responses models config follows the required provider and model capabil
         input: ["text", "image"],
         thinkingLevelMap: {
           off: null,
-          minimal: null,
+          minimal: "low",
           low: null,
           medium: null,
           high: null,
-          xhigh: null,
+          xhigh: "xhigh",
           max: "max"
         },
         contextWindow: 262144,
@@ -123,7 +123,8 @@ test("Pi auth and settings update only managed values", () => {
   assert.deepEqual(buildPiSettingsConfig(settings, "new-model"), {
     ...settings,
     defaultProvider: "abelworkflow",
-    defaultModel: "new-model"
+    defaultModel: "new-model",
+    defaultThinkingLevel: "xhigh"
   });
   assert.deepEqual(buildPiAuthConfig(auth, undefined), { other: auth.other });
 });
@@ -202,7 +203,8 @@ test("configurePiApi deploys Extensions before creating only abelworkflow", asyn
     });
     assert.deepEqual(JSON.parse(await readFile(paths.piSettingsPath, "utf8")), {
       defaultProvider: "abelworkflow",
-      defaultModel: "model-b"
+      defaultModel: "model-b",
+      defaultThinkingLevel: "xhigh"
     });
     assert.deepEqual(JSON.parse(await readFile(paths.piModelsPath, "utf8")), {
       providers: {
@@ -219,11 +221,11 @@ test("configurePiApi deploys Extensions before creating only abelworkflow", asyn
               input: ["text", "image"],
               thinkingLevelMap: {
                 off: null,
-                minimal: null,
+                minimal: "low",
                 low: null,
                 medium: null,
                 high: null,
-                xhigh: null,
+                xhigh: "xhigh",
                 max: "max"
               },
               contextWindow: 262144,
@@ -236,11 +238,11 @@ test("configurePiApi deploys Extensions before creating only abelworkflow", asyn
               input: ["text", "image"],
               thinkingLevelMap: {
                 off: null,
-                minimal: null,
+                minimal: "low",
                 low: null,
                 medium: null,
                 high: null,
-                xhigh: null,
+                xhigh: "xhigh",
                 max: "max"
               },
               contextWindow: 262144,
