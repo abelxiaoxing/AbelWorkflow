@@ -72,6 +72,33 @@ test("provider metadata finalization starts clean for empty metadata", () => {
   });
 });
 
+test("published legacy metadata is read as unowned state", async () => {
+  const root = await mkdtemp(join(tmpdir(), "abelworkflow-installer-state-"));
+  const paths = {
+    agentsDir: root,
+    installMetadataName: ".abelworkflow-install.json"
+  };
+  try {
+    for (const metadata of [
+      {
+        package: "abelworkflow",
+        managedChildren: { commands: ["legacy.md"] },
+        linkedTargets: { "/target": { sourcePath: "/source", kind: "file", mode: "copy" } }
+      },
+      {
+        package: "abelworkflow",
+        schemaVersion: 1,
+        managedFiles: { "AGENTS.md": "c".repeat(64) }
+      }
+    ]) {
+      await writeInstallMetadata(paths, metadata);
+      assert.deepEqual(await readInstallMetadata(paths), {});
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("install metadata rejects non-current schemas", async () => {
   const root = await mkdtemp(join(tmpdir(), "abelworkflow-installer-state-"));
   const paths = {

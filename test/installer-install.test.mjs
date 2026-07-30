@@ -157,6 +157,34 @@ test("ensurePiExtensionsPresent deploys only Extensions and keeps its guard live
   });
 });
 
+test("ensurePiExtensionsPresent safely upgrades published legacy metadata", async () => {
+  await withFixture(async ({ paths }) => {
+    const legacyTarget = join(paths.homeDir, ".codex", "AGENTS.md");
+    await writeFixtureFile(paths.agentsDir, paths.installMetadataName, `${JSON.stringify({
+      package: "abelworkflow",
+      managedChildren: { extensions: ["legacy-extension.ts"] },
+      linkedTargets: {
+        [legacyTarget]: {
+          sourcePath: join(paths.agentsDir, "AGENTS.md"),
+          kind: "file",
+          mode: "copy"
+        }
+      }
+    })}\n`);
+
+    const report = await ensurePiExtensionsPresent(paths);
+
+    assert.deepEqual(report.created, [
+      "extensions/gpt-responses-compat.ts",
+      "extensions/k2think-compat.ts"
+    ]);
+    const metadata = await readInstallMetadata(paths);
+    assert.equal(metadata.schemaVersion, 2);
+    assert.equal(Object.hasOwn(metadata.linkedTargets, legacyTarget), false);
+    assert.equal(Object.hasOwn(metadata, "managedChildren"), false);
+  });
+});
+
 test("ensurePiExtensionsPresent replaces the removed directory extension with current file extensions", async () => {
   await withFixture(async ({ paths }) => {
     const oldSource = join(paths.agentsDir, "extensions/pi-gpt-responses-compat");
