@@ -39,8 +39,6 @@
     "skills/grok-search/requirements.txt",
     "skills/grok-search/scripts/_dotenv.py",
     "skills/grok-search/scripts/groksearch_cli.py",
-    "skills/prompt-enhancer/SKILL.md",
-    "skills/prompt-enhancer/TEMPLATE.md",
     "skills/time/SKILL.md",
     "skills/time/scripts/time_cli.py"
   ],
