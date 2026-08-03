@@ -6,11 +6,6 @@ const gptExtension = readFileSync(
   new URL("../extensions/gpt-responses-compat.ts", import.meta.url),
   "utf8"
 );
-const k2ThinkExtension = readFileSync(
-  new URL("../extensions/k2think-compat.ts", import.meta.url),
-  "utf8"
-);
-
 async function loadGptHandlers() {
   const handlers = new Map();
   const { default: register } = await import("../extensions/gpt-responses-compat.ts");
@@ -86,12 +81,4 @@ test("Responses compatibility preserves every explicit upstream error status", a
   assert.equal(handler({ message }, {
     model: { provider: "other", api: "openai-responses", id: "model" }
   }), undefined);
-});
-
-test("K2Think extension normalizes only its exact Provider and model", () => {
-  assert.match(k2ThinkExtension, /ctx\.model\?\.provider !== "ifm"/u);
-  assert.match(k2ThinkExtension, /MBZUAI-IFM\/K2-Think-v2/u);
-  assert.match(k2ThinkExtension, /part\.type === "text"/u);
-  assert.match(k2ThinkExtension, /messages\.map/u);
-  assert.doesNotMatch(k2ThinkExtension, /globalThis\.fetch|rejectUnauthorized|process\.env/u);
 });
