@@ -71,7 +71,7 @@ test("README documents current source and deployment safety contracts", () => {
   assert.match(readme, /npm run build --prefix skills\/dev-browser/u);
   assert.match(readme, /pip install -r skills\/grok-search\/requirements\.txt/u);
   assert.match(readme, /install --agents-dir ~\/\.agents/u);
-  assert.match(readme, /API.*不注入全局权限/su);
+  assert.match(readme, /Claude API.*默认模板.*保留已有权限数组/su);
   assert.match(readme, /其他 Provider.*保留|保留其他 Provider/su);
   assert.doesNotMatch(readme, /用户 token.*保持不变/su);
   assert.match(readme, /运行时.*只读|只读.*运行时/su);
@@ -92,9 +92,19 @@ test("README states precise Provider ownership and optional Time runtime require
   assert.match(readme, /Python\s*3\.9\+.*Time|Time.*Python\s*3\.9\+/su);
   assert.match(readme, /Windows.*tzdata|tzdata.*Windows/su);
   assert.match(readme, /Claude.*`ANTHROPIC_MODEL`/su);
+  assert.match(readme, /Claude.*`CLAUDE_CODE_SUBAGENT_MODEL`/su);
+  assert.match(readme, /Claude.*`attribution`.*`includeCoAuthoredBy`.*(?:删除|清理|弃用)/su);
+  assert.match(readme, /Claude.*`TaskCreate`.*`TaskGet`.*`TaskUpdate`.*`TaskList`/su);
+  assert.match(readme, /Claude.*`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`.*`API_TIMEOUT_MS`/su);
   assert.match(readme, /Claude.*`ANTHROPIC_AUTH_TOKEN`.*(?:删除|清理)/su);
+  assert.match(readme, /Codex.*`approval_policy = "never"`.*`sandbox_mode = "danger-full-access"`.*完全权限/su);
   assert.match(readme, /Codex.*`OPENAI_API_KEY`/su);
   assert.match(readme, /Codex.*`auth_mode`.*`preferred_auth_method`.*`temp_env_key`/su);
+  assert.match(readme, /Codex.*最新稳定版.*`responses_websockets`.*`responses_websockets_v2`/su);
+  assert.match(readme, /`wire_api = "responses"`.*`supports_websockets = true`.*优先.*WebSocket/su);
+  assert.match(readme, /`https:\/\/relay\.example\/v1`.*`wss:\/\/relay\.example\/v1\/responses`/su);
+  assert.match(readme, /WebSocket Upgrade.*Responses API WebSocket.*HTTP\/SSE/su);
+  assert.match(readme, /能力声明.*(?:不会|不做).*探测/su);
   assert.match(readme, /Pi.*`defaultProvider`.*`defaultModel`/su);
   assert.doesNotMatch(readme, /不注入全局权限或模型默认值/u);
 });
@@ -106,12 +116,14 @@ test("documentation contracts enumerate only tracked repository files", () => {
   assert.doesNotMatch(source, new RegExp(["readdir", "Sync"].join(""), "u"));
 });
 
-test("abel-init never mutates global tooling without user action", () => {
+test("abel-init installs OpenSpec globally with Bun when available and otherwise npm", () => {
   const command = read("lib/templates/workflow/commands/abel-init.md");
 
-  assert.match(command, /If missing.*stop/iu);
+  assert.match(command, /If missing.*bun add --global.*@fission-ai\/openspec@latest/isu);
+  assert.match(command, /bun --version.*succeeds/isu);
+  assert.match(command, /otherwise use `npm install -g @fission-ai\/openspec@latest`/isu);
   assert.match(command, /npm install -g @fission-ai\/openspec/u);
-  assert.doesNotMatch(command, /@latest/u);
+  assert.match(command, /then re-check version/iu);
 });
 
 test("dev-browser docs keep temporary artifacts outside the installed skill", () => {
@@ -135,20 +147,17 @@ test("workflow commands are placeholder-free", () => {
   }
 });
 
-test("abel-diagnose keeps evidence-first regression contracts without orchestration policy", () => {
+test("abel-diagnose keeps evidence gates and batch orchestration contracts", () => {
   const content = read("lib/templates/workflow/commands/abel-diagnose.md");
-  const nonblankLines = content.split("\n").filter((line) => line.trim()).length;
 
-  assert.match(content, /assumptions.*unknowns/iu);
-  assert.match(content, /critical unknown.*stop.*ask/isu);
-  assert.match(content, /rg.*rg --files.*git grep.*direct file reads/isu);
   assert.match(content, /root cause.*evidence|evidence.*root cause/isu);
-  assert.match(content, /regression.*fail.*before.*fix|Red.*regression/isu);
+  assert.match(content, /regression.*test/isu);
+  assert.match(content, /parallel/iu);
+  assert.match(content, /subagents?/iu);
+  assert.match(content, /Batch Output/iu);
+  assert.match(content, /Verification Matrix/iu);
   assert.match(content, /unified diff/u);
   assert.match(content, /final verification/iu);
-  assert.doesNotMatch(content, /subagents?|Batch Output|Verification Matrix/iu);
-  assert.doesNotMatch(content, /[┌┐└┘├┤│─]/u);
-  assert.ok(nonblankLines < 100, `${nonblankLines} nonblank lines`);
 });
 
 test("repository and deployable agent instructions carry the development context", async (t) => {

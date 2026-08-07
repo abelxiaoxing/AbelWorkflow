@@ -92,7 +92,7 @@ test("Pi Responses models config follows the required provider and model capabil
   });
 });
 
-test("Pi Chat Completions models config keeps the minimal existing shape", () => {
+test("Pi Chat Completions models config includes provider compatibility and model capabilities", () => {
   assert.deepEqual(buildPiModelsConfig({}, {
     baseUrl: "https://relay.example/v1",
     api: "openai-completions",
@@ -101,7 +101,15 @@ test("Pi Chat Completions models config keeps the minimal existing shape", () =>
   }).providers.abelworkflow, {
     baseUrl: "https://relay.example/v1",
     api: "openai-completions",
-    models: [{ id: "model", name: "model" }]
+    compat: { supportsDeveloperRole: false },
+    models: [{
+      id: "model",
+      name: "model",
+      reasoning: true,
+      input: ["text", "image"],
+      contextWindow: 262144,
+      maxTokens: 64000
+    }]
   });
 });
 

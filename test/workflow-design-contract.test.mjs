@@ -8,16 +8,18 @@ function read(path) {
   return readFileSync(new URL(path, repoRoot), "utf8");
 }
 
-test("abel-design is a concise, schema-driven design command", () => {
+test("abel-design is a gated, schema-driven design command", () => {
   const content = read("lib/templates/workflow/commands/abel-design.md");
-  const nonblankLines = content.split("\n").filter((line) => line.trim()).length;
 
   assert.match(content, /^---\nname: abel-design$/mu);
   assert.match(content, /argument-hint: \[requirement \| --change <change_name>\]/u);
-  assert.match(content, /design only|do not implement/iu);
-  assert.match(content, /assumptions.*unknowns/iu);
-  assert.match(content, /critical unknown.*stop.*ask/isu);
-  assert.ok(nonblankLines < 100, `${nonblankLines} nonblank lines`);
+  assert.match(content, /DESIGN MODE ONLY|NO IMPLEMENTATION/iu);
+  assert.match(content, /assume or guess/iu);
+  assert.match(content, /blocking decision.*user/isu);
+  assert.match(content, /Gate A/iu);
+  assert.match(content, /Gate B/iu);
+  assert.match(content, /Decision Ledger/iu);
+  assert.match(content, /PBT/iu);
 });
 
 test("abel-design keeps durable retrieval and OpenSpec contracts", () => {
@@ -34,14 +36,15 @@ test("abel-design keeps durable retrieval and OpenSpec contracts", () => {
   assert.match(content, /unified diff/u);
 });
 
-test("abel-design avoids rigid orchestration policy", () => {
+test("abel-design defines durable gates and artifact controls", () => {
   const content = read("lib/templates/workflow/commands/abel-design.md");
 
-  assert.doesNotMatch(content, /Gate A|Gate B|BLOCKING_DECISIONS/u);
-  assert.doesNotMatch(content, /subagents?|backend|frontend/iu);
-  assert.doesNotMatch(content, /PBT|property \| example \| E2E \| static/u);
-  assert.doesNotMatch(content, /Mandatory loop for EVERY|Resume Rules|Output Format/iu);
-  assert.doesNotMatch(content, /[┌┐└┘├┤│─]/u);
+  assert.match(content, /BLOCKING_DECISIONS/iu);
+  assert.match(content, /subagents?/iu);
+  assert.match(content, /Mandatory loop for EVERY/iu);
+  assert.match(content, /Resume Rules/iu);
+  assert.match(content, /Requirement.*Scenario.*Verification.*Task/su);
+  assert.match(content, /apply\.tracks/u);
 });
 
 test("workflow documentation exposes design and the complete core command profile", () => {

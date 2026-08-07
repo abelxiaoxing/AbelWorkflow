@@ -14,6 +14,11 @@ import {
   resolveExistingCodexApiConfig
 } from "../lib/providers/codex.mjs";
 
+const codexTemplateConfigPath = new URL(
+  "../lib/templates/codex/config-base.toml",
+  import.meta.url
+);
+
 function sha256(content) {
   return createHash("sha256").update(content).digest("hex");
 }
@@ -45,6 +50,7 @@ async function withCodexConfigureFixture(run) {
     homeDir: join(root, "home"),
     codexConfigPath: join(root, "home", ".codex", "config.toml"),
     codexAuthPath: join(root, "home", ".codex", "auth.json"),
+    codexTemplateConfigPath,
     codexTemplateAgentsPath: join(root, "templates")
   };
   const originalConfig = `[model_providers.abelworkflow]\nname = "AbelWorkflow"\nbase_url = "https://old.example/v1"\n`;
@@ -458,7 +464,8 @@ test("Codex persistence uses content-aware config writes and sensitive auth writ
   const paths = {
     homeDir: root,
     codexConfigPath: join(root, ".codex", "config.toml"),
-    codexAuthPath: join(root, ".codex", "auth.json")
+    codexAuthPath: join(root, ".codex", "auth.json"),
+    codexTemplateConfigPath
   };
   await mkdir(join(root, ".codex"), { recursive: true });
   await writeFile(paths.codexConfigPath, "# keep\nmodel = \"gpt-test\"\n");
@@ -493,7 +500,8 @@ test("Codex transaction restores config when the auth write fails", async () => 
   const paths = {
     homeDir: root,
     codexConfigPath: join(root, ".codex", "config.toml"),
-    codexAuthPath: join(root, ".codex", "auth.json")
+    codexAuthPath: join(root, ".codex", "auth.json"),
+    codexTemplateConfigPath
   };
   await mkdir(join(root, ".codex"));
   const originalConfig = "# original\nmodel = \"gpt-test\"\n";
@@ -521,7 +529,8 @@ test("Codex rejects non-object auth without overwriting config", async () => {
   const paths = {
     homeDir: root,
     codexConfigPath: join(root, ".codex", "config.toml"),
-    codexAuthPath: join(root, ".codex", "auth.json")
+    codexAuthPath: join(root, ".codex", "auth.json"),
+    codexTemplateConfigPath
   };
   await mkdir(join(root, ".codex"));
   await writeFile(paths.codexConfigPath, "model = \"keep\"\n");

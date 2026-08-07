@@ -26,6 +26,7 @@ test("createPaths resolves roots to absolute paths", () => {
     assert.equal(paths.homeDir, resolve(homeDir));
     assert.equal(paths.packageRoot, resolve(packageRoot));
     assert.equal(paths.agentsDir, resolve(agentsDir));
+    assert.equal(paths.codexTemplateConfigPath, join(resolve(packageRoot), "lib", "templates", "codex", "config-base.toml"));
     assert.equal(paths.workflowTemplateRoot, join(resolve(packageRoot), "lib", "templates", "workflow"));
   });
 });

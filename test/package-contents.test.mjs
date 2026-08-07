@@ -77,6 +77,7 @@ test("npm pack contains required runtime files and excludes development or user 
     "bin/abelworkflow.mjs",
     "extensions/gpt-responses-compat.ts",
     "lib/cli/main.mjs",
+    "lib/templates/codex/config-base.toml",
     "lib/templates/workflow/AGENTS.md",
     "lib/templates/workflow/gitignore.template",
     "skills/context7-auto-research/context7-api.cjs",

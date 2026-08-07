@@ -79,3 +79,29 @@ base_url = "https://old.example/v1"  # keep section comment
   assert.match(content, /^model_provider = "abelworkflow"   # keep top comment$/mu);
   assert.match(content, /^base_url = "https:\/\/new\.example\/v1"  # keep section comment$/mu);
 });
+
+test("inline table edits preserve unrelated literals", () => {
+  const source = `features = {
+  created_at = 1979-05-27T07:32:00.123456Z,
+  custom_literal = 0xDEADBEEF,
+  responses_websockets_v2 = true,
+  multi_agent = false,
+} # keep inline comment
+`;
+  let content = removeTomlSectionField(source, "features", "responses_websockets_v2");
+  content = updateTomlSectionFields(content, "features", {
+    multi_agent: true,
+    guardian_approval: true
+  });
+
+  assert.match(content, /created_at = 1979-05-27T07:32:00\.123456Z/u);
+  assert.match(content, /custom_literal = 0xDEADBEEF/u);
+  assert.match(content, /\} # keep inline comment/u);
+  assert.doesNotMatch(content, /responses_websockets_v2/u);
+  assert.deepEqual(parseToml(content).features, {
+    created_at: parseToml(source).features.created_at,
+    custom_literal: 3735928559n,
+    multi_agent: true,
+    guardian_approval: true
+  });
+});
