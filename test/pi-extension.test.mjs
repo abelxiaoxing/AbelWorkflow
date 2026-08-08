@@ -51,6 +51,131 @@ test("Responses compatibility targets only supported Responses Providers", async
   assert.equal(handler({ payload }, context("other", "openai-responses")), undefined);
 });
 
+test("Responses compatibility preserves typed user message items", async () => {
+  const handler = (await loadGptHandlers()).get("before_provider_request");
+  const payload = {
+    input: [{
+      type: "message",
+      role: "user",
+      content: [{ type: "input_text", text: "summarize this" }]
+    }]
+  };
+  const context = {
+    model: { provider: "gpt", api: "openai-responses", id: "model" },
+    getSystemPrompt: () => "system"
+  };
+
+  assert.deepEqual(handler({ payload }, context), {
+    input: [{
+      role: "user",
+      content: [{ type: "input_text", text: "summarize this" }]
+    }],
+    instructions: "system",
+    store: false
+  });
+});
+
+test("Responses compatibility strips output limits from compaction requests", async () => {
+  const handler = (await loadGptHandlers()).get("session_before_compact");
+  const model = {
+    provider: "gpt",
+    api: "openai-responses",
+    id: "gpt-test",
+    baseUrl: "https://configured.example/v1",
+    reasoning: true,
+    input: ["text"],
+    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+    contextWindow: 100_000,
+    maxTokens: 32_000
+  };
+  const usage = {
+    input: 10,
+    output: 5,
+    cacheRead: 0,
+    cacheWrite: 0,
+    totalTokens: 15,
+    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 }
+  };
+  let completionModel;
+  let completionContext;
+  let completionOptions;
+  const context = {
+    model,
+    thinkingLevel: "xhigh",
+    getSystemPrompt: () => "agent system prompt",
+    modelRegistry: {
+      async complete(requestModel, requestContext, options) {
+        completionModel = requestModel;
+        completionContext = requestContext;
+        completionOptions = options;
+        return {
+          role: "assistant",
+          content: [{ type: "text", text: "## Goal\nKeep working" }],
+          api: model.api,
+          provider: model.provider,
+          model: model.id,
+          usage,
+          stopReason: "stop",
+          timestamp: Date.now()
+        };
+      }
+    }
+  };
+  const event = {
+    preparation: {
+      firstKeptEntryId: "kept-entry",
+      messagesToSummarize: [{
+        role: "user",
+        content: [{ type: "text", text: "hello" }],
+        timestamp: Date.now()
+      }],
+      turnPrefixMessages: [],
+      isSplitTurn: false,
+      tokensBefore: 42,
+      fileOps: {
+        read: new Set(["read.ts"]),
+        written: new Set(),
+        edited: new Set(["edit.ts"])
+      },
+      settings: { enabled: true, reserveTokens: 16_384, keepRecentTokens: 20_000 }
+    },
+    branchEntries: [],
+    customInstructions: undefined,
+    reason: "manual",
+    willRetry: false,
+    signal: new AbortController().signal
+  };
+
+  const result = await handler(event, context);
+
+  assert.equal(completionModel, model);
+  assert.equal("maxTokens" in completionOptions, false);
+  assert.equal(completionOptions.cacheRetention, "none");
+  assert.equal(completionOptions.reasoningEffort, "xhigh");
+  assert.match(completionContext.messages[0].content[0].text, /\[User\]: hello/u);
+  const normalizedPayload = await completionOptions.onPayload({
+    model: model.id,
+    input: [
+      { role: "system", content: completionContext.systemPrompt },
+      { role: "user", content: [{ type: "input_text", text: "summary input" }] }
+    ],
+    max_output_tokens: 13_107,
+    prompt_cache_key: "one-off"
+  }, completionModel);
+  assert.equal("max_output_tokens" in normalizedPayload, false);
+  assert.equal("prompt_cache_key" in normalizedPayload, false);
+  assert.equal(normalizedPayload.instructions, completionContext.systemPrompt);
+  assert.deepEqual(result, {
+    compaction: {
+      summary: "## Goal\nKeep working\n\n<read-files>\nread.ts\n</read-files>\n\n<modified-files>\nedit.ts\n</modified-files>",
+      firstKeptEntryId: "kept-entry",
+      tokensBefore: 42,
+      usage,
+      details: { readFiles: ["read.ts"], modifiedFiles: ["edit.ts"] }
+    }
+  });
+});
+
 test("Responses compatibility preserves every explicit upstream error status", async () => {
   const handler = (await loadGptHandlers()).get("message_end");
   const context = {
