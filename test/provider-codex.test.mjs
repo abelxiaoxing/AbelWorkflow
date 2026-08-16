@@ -134,7 +134,7 @@ test("Codex checks the guard again after persistence and before agent deployment
   });
 });
 
-test("Codex auth merge manages only OPENAI_API_KEY and preserves every other field", () => {
+test("Codex API key mode removes previously stored login credentials", () => {
   const auth = {
     auth_mode: "chatgpt",
     OPENAI_API_KEY: "old-managed",
@@ -148,12 +148,7 @@ test("Codex auth merge manages only OPENAI_API_KEY and preserves every other fie
 
   assert.deepEqual(next, {
     auth_mode: "apikey",
-    OPENAI_API_KEY: "new-secret",
-    OLD_ABEL_KEY: "old-managed",
-    USER_API_KEY: "user-owned",
-    tokens: { access_token: "keep-token" },
-    providers: { custom: { token: "keep-provider" } },
-    unknown: { nested: true }
+    OPENAI_API_KEY: "new-secret"
   });
   assert.deepEqual(auth.tokens, { access_token: "keep-token" });
 });
@@ -167,7 +162,7 @@ test("Codex auth clearing removes only OPENAI_API_KEY", () => {
   assert.deepEqual(next, { STALE_BUT_UNRECORDED: "keep" });
 });
 
-test("Codex auth clearing removes API key mode and restores saved login state", () => {
+test("Codex auth clearing removes only the current API key state", () => {
   const next = mergeCodexAuthData({
     auth_mode: "apikey",
     OPENAI_API_KEY: "old-managed",

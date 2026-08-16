@@ -140,20 +140,20 @@ argument-hint: [requirement | --change <change_name>]
 - Never hide a late-discovered blocking question.
 
 ## Resume Rules
-- Never infer user approval from artifact existence: `status` reporting `done` proves file completion only, not Gate approval.
+- Treat prior design-stage Gate completion and its artifacts as a trusted handoff when resuming; a context change alone never requires re-approval.
 - Never resume by fixed file names or file existence alone; the active schema decides.
 - Algorithm:
   1. Run `openspec status --change <change-name> --json`.
   2. Use its `schemaName`, `changeRoot`, `artifactPaths` and statuses; read all `existingOutputPaths` and dependencies.
   3. Check `openspec validate <change-name> --strict --type change`, template completeness, cross-artifact consistency, traceability and verification contracts.
-  4. Rebuild Gate A/B summaries and the Artifact Plan. Re-confirm every Gate approval that cannot be proven in the current conversation.
+  4. Rebuild the Artifact Plan and continue from the earliest incomplete or inconsistent stage without re-requesting a completed Gate.
   5. Choose the next step:
      - Explicit Resume change not found (`change_error`) → STOP for spelling/New-mode confirmation; never create silently.
-     - Artifacts incomplete → repair/confirm the nearest safe Gate, then handle the artifacts the schema reports ready.
+     - Artifacts incomplete → continue from the nearest safe stage; request approval only for a Gate not yet completed or invalidated by a new substantive decision.
      - Artifacts complete but validation/traceability fails → earliest inconsistent phase.
-     - Every artifact id listed in `applyRequires` is `done` → re-confirm any unproven Gate, then run the Exit audit.
+     - Every artifact id listed in `applyRequires` is `done` → run the Exit audit.
      - Only in-session, un-persisted analysis exists → no mid-loop resume; re-run the read-only analysis.
-- Do NOT create runtime approval-state files; re-confirming the Gate summary IS the resume mechanism.
+- Do NOT create runtime approval-state files; schema artifacts are the trusted workflow handoff.
 
 ## Exit Criteria
 - [ ] `openspec validate <change-name> --strict --type change` returns zero issues
@@ -162,7 +162,7 @@ argument-hint: [requirement | --change <change_name>]
 - [ ] Artifacts are consistent and traceable; every task has a valid verification contract
 - [ ] Every task has executable property/example/E2E/static verification; no task is manual-only
 - [ ] BLOCKING_DECISIONS = 0
-- [ ] User has explicitly approved the reconstructed/current Gate A and Gate B summaries in this conversation
+- [ ] Gate A and Gate B were completed during design before trusted implementation handoff
 - [ ] Status: READY_TO_IMPLEMENT
 
 ## Reference

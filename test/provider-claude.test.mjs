@@ -6,6 +6,7 @@ import test from "node:test";
 
 import {
   buildClaudeApiSettings,
+  configureClaudeApi,
   persistClaudeConfiguration
 } from "../lib/providers/claude.mjs";
 
@@ -90,6 +91,103 @@ test("Claude API update rejects malformed and credential-bearing Base URLs", () 
       key: "secret",
       model: "claude-custom"
     }), /HTTP\(S\).*URL/u, baseUrl);
+  }
+});
+
+test("Claude API key clearing removes the managed key", () => {
+  const next = buildClaudeApiSettings({
+    env: {
+      ANTHROPIC_API_KEY: "old-secret",
+      CUSTOM_ENV: "keep"
+    }
+  }, {
+    baseUrl: "https://relay.example",
+    key: undefined,
+    model: "claude-custom"
+  });
+
+  assert.equal(Object.hasOwn(next.env, "ANTHROPIC_API_KEY"), false);
+  assert.equal(next.env.CUSTOM_ENV, "keep");
+});
+
+test("Claude API key values must be strings or undefined", () => {
+  for (const key of [null, 42, {}, []]) {
+    assert.throws(() => buildClaudeApiSettings({}, {
+      baseUrl: "https://relay.example",
+      key,
+      model: "claude-custom"
+    }), /Claude API key must be a string or undefined/u);
+  }
+
+  assert.throws(() => buildClaudeApiSettings({
+    env: { ANTHROPIC_API_KEY: { token: "invalid" } }
+  }, {
+    baseUrl: "https://relay.example",
+    key: "secret",
+    model: "claude-custom"
+  }), /Claude settings env ANTHROPIC_API_KEY must be a string or undefined/u);
+});
+
+test("Claude API configuration allows clearing the existing key", async () => {
+  const root = await mkdtemp(join(tmpdir(), "abelworkflow-provider-claude-clear-"));
+  const paths = {
+    homeDir: root,
+    claudeSettingsPath: join(root, ".claude", "settings.json")
+  };
+  const promptOptions = [];
+  await mkdir(join(root, ".claude"), { recursive: true });
+  await writeFile(paths.claudeSettingsPath, JSON.stringify({
+    env: { ANTHROPIC_API_KEY: "old-secret" }
+  }) + "\n");
+
+  try {
+    await configureClaudeApi(paths, {
+      assertNotCancelled: () => {},
+      passwordOrExisting: async (options) => {
+        promptOptions.push(options);
+        return undefined;
+      }
+    }, {
+      text: async ({ message }) => message === "Claude Code Base URL"
+        ? "https://relay.example"
+        : "claude-custom",
+      log: { step: () => {} }
+    });
+
+    const next = JSON.parse(await readFile(paths.claudeSettingsPath, "utf8"));
+    assert.equal(Object.hasOwn(next.env, "ANTHROPIC_API_KEY"), false);
+    assert.equal(promptOptions[0].requiredMessage, null);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("Claude rejects a malformed existing API key before prompting", async () => {
+  const root = await mkdtemp(join(tmpdir(), "abelworkflow-provider-claude-invalid-key-"));
+  const paths = {
+    homeDir: root,
+    claudeSettingsPath: join(root, ".claude", "settings.json")
+  };
+  const original = JSON.stringify({
+    env: { ANTHROPIC_API_KEY: { token: "invalid" } }
+  }) + "\n";
+  await mkdir(join(root, ".claude"), { recursive: true });
+  await writeFile(paths.claudeSettingsPath, original);
+
+  try {
+    await assert.rejects(configureClaudeApi(paths, {
+      assertNotCancelled: () => {},
+      passwordOrExisting: async () => {
+        throw new Error("prompt should not run");
+      }
+    }, {
+      text: async () => {
+        throw new Error("prompt should not run");
+      }
+    }), /Claude settings env ANTHROPIC_API_KEY must be a string or undefined/u);
+    assert.equal(await readFile(paths.claudeSettingsPath, "utf8"), original);
+  } finally {
+    await rm(root, { recursive: true, force: true });
   }
 });
 

@@ -47,6 +47,13 @@ test("abel-design defines durable gates and artifact controls", () => {
   assert.match(content, /apply\.tracks/u);
 });
 
+test("abel-design trusts prior design-stage gate completion when resuming", () => {
+  const content = read("lib/templates/workflow/commands/abel-design.md");
+
+  assert.match(content, /design-stage.*Gate.*trusted/isu);
+  assert.doesNotMatch(content, /current conversation|re-confirm.*Gate approval/iu);
+});
+
 test("workflow documentation exposes design and the complete core command profile", () => {
   const documents = [
     read("README.md"),

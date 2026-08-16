@@ -99,7 +99,7 @@ test("README states precise Provider ownership and optional Time runtime require
   assert.match(readme, /Claude.*`ANTHROPIC_AUTH_TOKEN`.*(?:删除|清理)/su);
   assert.match(readme, /Codex.*`approval_policy = "never"`.*`sandbox_mode = "danger-full-access"`.*完全权限/su);
   assert.match(readme, /Codex.*`OPENAI_API_KEY`/su);
-  assert.match(readme, /Codex.*`auth_mode`.*`preferred_auth_method`.*`temp_env_key`/su);
+  assert.match(readme, /Codex.*`auth_mode`.*`preferred_auth_method`.*`temp_env_key`.*API Key.*`auth\.json`.*旧登录认证/su);
   assert.match(readme, /Codex.*最新稳定版.*`responses_websockets`.*`responses_websockets_v2`/su);
   assert.match(readme, /`wire_api = "responses"`.*`supports_websockets = true`.*优先.*WebSocket/su);
   assert.match(readme, /`https:\/\/relay\.example\/v1`.*`wss:\/\/relay\.example\/v1\/responses`/su);

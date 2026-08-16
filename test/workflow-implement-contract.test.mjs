@@ -23,6 +23,13 @@ test("abel-implement validates OpenSpec readiness and task contracts", () => {
   assert.match(content, /verification type: property \| example \| E2E \| static/u);
 });
 
+test("abel-implement consumes design output as a trusted handoff", () => {
+  const content = readCommand();
+
+  assert.match(content, /trusted.*design.*handoff/isu);
+  assert.doesNotMatch(content, /current conversation|require explicit user confirmation/iu);
+});
+
 test("abel-implement preserves test-first Red Green Refactor semantics", () => {
   const content = readCommand();
   const red = content.indexOf("Red");
