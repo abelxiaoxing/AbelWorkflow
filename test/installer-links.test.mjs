@@ -19,7 +19,6 @@ import { createPaths } from "../lib/paths.mjs";
 import {
   ensureManagedLink,
   ensureProviderRootDirectory,
-  getCommandNames,
   isWithinManagedRoot,
   linkClaude,
   linkCodex,
@@ -38,6 +37,37 @@ async function withTempDir(run) {
 
 const oldManagedHash = hashBytes(Buffer.from("old managed\n"));
 
+test("cadence migration removes recorded duplicate links and preserves user files", async () => {
+  await withTempDir(async (root) => {
+    const paths = createPaths({ homeDir: join(root, "home"), agentsDir: join(root, "deploy") });
+    await createProviderSources(paths);
+    const previous = {};
+    for (const [relativeTarget, relativeSource] of [
+      [".claude/commands/abel-init.md", "commands/abel-init.md"],
+      [".codex/prompts/abel-init.md", "commands/abel-init.md"],
+      [".pi/agent/prompts/abel-init.md", "commands/abel-init.md"],
+      [".pi/agent/skills/grok-search", "skills/grok-search"],
+      [".pi/agent/skills/context7-auto-research", "skills/context7-auto-research"],
+      [".codex/skills/abel-design", "skills/abel-design"]
+    ]) {
+      const source = join(paths.agentsDir, relativeSource);
+      const target = join(paths.homeDir, relativeTarget);
+      const kind = relativeSource.startsWith("skills/") ? "dir" : "file";
+      if (kind === "dir") await mkdir(source, { recursive: true });
+      previous[target] = await ensureManagedLink(target, source, kind);
+    }
+    const userCommand = join(paths.piAgentDir, "prompts", "abel-custom.md");
+    await writeFile(userCommand, "user\n");
+    for (const linkProvider of [linkClaude, linkCodex, linkPi]) await linkProvider(paths, previous);
+    for (const target of Object.keys(previous)) {
+      await assert.rejects(lstat(target), { code: "ENOENT" });
+    }
+    assert.equal(await readFile(userCommand, "utf8"), "user\n");
+    assert.ok(await lstat(join(paths.homeDir, ".codex/skills/grok-search")));
+    assert.ok(await lstat(join(paths.homeDir, ".claude/skills/context7-auto-research")));
+  });
+});
+
 async function createProviderSources(paths) {
   await mkdir(join(paths.agentsDir, "commands"), { recursive: true });
   await mkdir(join(paths.agentsDir, "skills", "example"), { recursive: true });
@@ -50,47 +80,32 @@ const providerRootCases = [
   {
     label: "Claude",
     blockedSegments: [".claude"],
-    targetSegments: [".claude", "CLAUDE.md"],
-    sourceSegments: ["AGENTS.md"],
+    targetSegments: [".claude", "skills", "example"],
+    sourceSegments: ["skills", "example"],
     linkProvider: linkClaude
   },
   {
     label: "Codex",
     blockedSegments: [".codex"],
-    targetSegments: [".codex", "AGENTS.md"],
-    sourceSegments: ["AGENTS.md"],
+    targetSegments: [".codex", "skills", "example"],
+    sourceSegments: ["skills", "example"],
     linkProvider: linkCodex
   },
   {
     label: "Pi root",
     blockedSegments: [".pi"],
-    targetSegments: [".pi", "agent", "AGENTS.md"],
-    sourceSegments: ["AGENTS.md"],
+    targetSegments: [".pi", "agent", "skills", "example"],
+    sourceSegments: ["skills", "example"],
     linkProvider: linkPi
   },
   {
     label: "Pi agent",
     blockedSegments: [".pi", "agent"],
-    targetSegments: [".pi", "agent", "AGENTS.md"],
-    sourceSegments: ["AGENTS.md"],
+    targetSegments: [".pi", "agent", "skills", "example"],
+    sourceSegments: ["skills", "example"],
     linkProvider: linkPi
   }
 ];
-
-test("command enumeration skips symbolic-link loops without removing them", {
-  skip: process.platform === "win32"
-}, async () => {
-  await withTempDir(async (root) => {
-    const commandsDir = join(root, "commands");
-    const loopPath = join(commandsDir, "loop.md");
-    await mkdir(commandsDir, { recursive: true });
-    await writeFile(join(commandsDir, "managed.md"), "managed\n", "utf8");
-    await symlink(loopPath, loopPath, "file");
-
-    assert.deepEqual(await getCommandNames(commandsDir), ["managed.md"]);
-    assert.equal((await lstat(loopPath)).isSymbolicLink(), true);
-  });
-});
 
 async function createHardlinkFixture(root) {
   const sourceRoot = join(root, "sources");
@@ -482,8 +497,8 @@ test("provider links reject symlinked managed containers without replacing them"
       packageRoot: join(root, "source")
     });
     const piAgentDir = join(paths.homeDir, ".pi", "agent");
-    const promptsSource = join(paths.agentsDir, "commands");
-    const promptsTarget = join(piAgentDir, "prompts");
+    const promptsSource = join(paths.agentsDir, "skills");
+    const promptsTarget = join(piAgentDir, "skills");
     await createProviderSources(paths);
     await mkdir(piAgentDir, { recursive: true });
     await symlink(
@@ -499,8 +514,8 @@ test("provider links reject symlinked managed containers without replacing them"
 
     assert.equal((await lstat(promptsTarget)).isSymbolicLink(), true);
     assert.equal(
-      await readFile(join(promptsTarget, "abel-init.md"), "utf8"),
-      "init\n"
+      await readFile(join(promptsTarget, "example/SKILL.md"), "utf8"),
+      "skill\n"
     );
   });
 });
@@ -524,8 +539,8 @@ test("link providers use injected Paths roots and accept normal provider directo
     ];
 
     assert.ok(results.every((result) => result.targetPath.startsWith(paths.homeDir)));
-    assert.equal(await readFile(join(paths.homeDir, ".claude", "CLAUDE.md"), "utf8"), "agents\n");
-    assert.equal(await readFile(join(paths.homeDir, ".codex", "AGENTS.md"), "utf8"), "agents\n");
-    assert.equal(await readFile(join(paths.piAgentDir, "AGENTS.md"), "utf8"), "agents\n");
+    assert.equal(await readFile(join(paths.homeDir, ".claude", "skills/example/SKILL.md"), "utf8"), "skill\n");
+    assert.equal(await readFile(join(paths.homeDir, ".codex", "skills/example/SKILL.md"), "utf8"), "skill\n");
+    assert.equal(await readFile(join(paths.piAgentDir, "skills/example/SKILL.md"), "utf8"), "skill\n");
   });
 });

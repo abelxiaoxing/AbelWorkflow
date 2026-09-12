@@ -267,7 +267,7 @@ export default function (pi: ExtensionAPI) {
 
   pi.on("session_before_compact", async (event, ctx) => {
     const model = ctx.model;
-    if (!isCompatibleResponsesModel(model)) return;
+    if (!model || !isCompatibleResponsesModel(model)) return;
 
     const { preparation } = event;
     const conversation = serializeConversation([

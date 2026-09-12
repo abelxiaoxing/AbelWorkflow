@@ -13,12 +13,6 @@ value.
 - An active workflow command takes precedence over this default orchestration
   policy. Follow its phase rules, write boundaries, required tools,
   verification order, and stop/go gates exactly.
-- `/abel-design` is design-only: investigate and produce validated OpenSpec
-  artifacts without implementing product code.
-- `/abel-implement` requires OpenSpec readiness and test-first Red, Green,
-  Refactor cycles before completion is recorded.
-- `/abel-diagnose` requires reproduction and evidence for the root cause before
-  a regression test and minimal fix.
 - Subagents assist inside the active phase. They never own workflow transitions
   or bypass required user confirmation.
 

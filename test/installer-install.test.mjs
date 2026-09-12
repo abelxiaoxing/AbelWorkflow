@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import {
   chmod,
+  lstat,
   mkdir,
   mkdtemp,
   readFile,
@@ -21,6 +22,7 @@ import {
   packageVersionFor
 } from "../lib/installer/install.mjs";
 import { readInstallMetadata, writeInstallMetadata } from "../lib/installer/state.mjs";
+import { hashBytes } from "../lib/utils.mjs";
 
 async function withFixture(run) {
   const root = await mkdtemp(join(tmpdir(), "abelworkflow-install-"));
@@ -31,7 +33,6 @@ async function withFixture(run) {
     homeDir,
     packageRoot,
     agentsDir,
-    workflowTemplateRoot: join(packageRoot, "lib", "templates", "workflow"),
     installMetadataName: ".abelworkflow-install.json",
     piAgentDir: join(homeDir, ".pi", "agent")
   };
@@ -52,11 +53,8 @@ async function writeFixtureFile(root, relativePath, content) {
 async function writePackageFixture(packageRoot, {
   version = "1.0.0"
 } = {}) {
-  const workflowRoot = join(packageRoot, "lib", "templates", "workflow");
   await writeFixtureFile(packageRoot, "package.json", `${JSON.stringify({ version })}\n`);
-  await writeFixtureFile(workflowRoot, "AGENTS.md", "policy=Use local codebase retrieval\n");
-  await writeFixtureFile(workflowRoot, "commands/abel-init.md", "# init\n");
-  await writeFixtureFile(workflowRoot, "gitignore.template", "tmp/\n");
+  await writeFixtureFile(packageRoot, "lib/templates/gitignore.template", "tmp/\n");
   await writeFixtureFile(packageRoot, "README.md", "# AbelWorkflow\n");
   await writeFixtureFile(packageRoot, "skills/example/SKILL.md", "# Example\n");
   await writeFixtureFile(packageRoot, "extensions/gpt-responses-compat.ts", "export default {};\n");
@@ -73,6 +71,56 @@ test("package version lookup trusts only a valid schema v2 value", async () => {
       schemaVersion: 2,
       packageVersion: "0.9.0"
     }), "0.9.0");
+  });
+});
+
+test("install no longer deploys global instructions or workflow commands", async () => {
+  await withFixture(async ({ paths }) => {
+    await writeFixtureFile(paths.packageRoot, "lib/templates/workflow/AGENTS.md", "obsolete\n");
+    await writeFixtureFile(paths.packageRoot, "lib/templates/workflow/commands/example.md", "obsolete\n");
+    const report = await installWorkflow({ paths });
+    assert.deepEqual(report.conflicts, []);
+    for (const path of [
+      join(paths.agentsDir, "AGENTS.md"),
+      join(paths.agentsDir, "commands/example.md"),
+      join(paths.homeDir, ".claude/CLAUDE.md"),
+      join(paths.homeDir, ".codex/AGENTS.md"),
+      join(paths.piAgentDir, "AGENTS.md")
+    ]) await assert.rejects(lstat(path), { code: "ENOENT" });
+  });
+});
+
+test("retired global instructions are cleaned by ownership while user files are preserved", async () => {
+  await withFixture(async ({ paths }) => {
+    const sourcePath = join(paths.agentsDir, "AGENTS.md");
+    const original = "old workflow\n";
+    const hash = hashBytes(Buffer.from(original));
+    await writeFixtureFile(paths.agentsDir, "AGENTS.md", original);
+    const claudeTarget = join(paths.homeDir, ".claude/CLAUDE.md");
+    const codexTarget = join(paths.homeDir, ".codex/AGENTS.md");
+    const piTarget = join(paths.piAgentDir, "AGENTS.md");
+    await mkdir(join(claudeTarget, ".."), { recursive: true });
+    await symlink(sourcePath, claudeTarget, "file");
+    await writeFixtureFile(paths.homeDir, ".codex/AGENTS.md", "user instructions\n");
+    await writeFixtureFile(paths.piAgentDir, "AGENTS.md", "user modified copy\n");
+    await writeInstallMetadata(paths, {
+      schemaVersion: 2,
+      packageVersion: "1.0.0",
+      managedFiles: { "AGENTS.md": hash },
+      linkedTargets: {
+        [claudeTarget]: { sourcePath, kind: "file", mode: "symlink", targetHash: hash },
+        [piTarget]: { sourcePath, kind: "file", mode: "copy", targetHash: hash }
+      }
+    });
+
+    const report = await installWorkflow({ paths });
+    assert.ok(report.removed.includes("AGENTS.md"));
+    assert.ok(report.removed.includes(claudeTarget));
+    assert.deepEqual(report.conflicts, [piTarget]);
+    await assert.rejects(lstat(sourcePath), { code: "ENOENT" });
+    await assert.rejects(lstat(claudeTarget), { code: "ENOENT" });
+    assert.equal(await readFile(codexTarget, "utf8"), "user instructions\n");
+    assert.equal(await readFile(piTarget, "utf8"), "user modified copy\n");
   });
 });
 
@@ -328,14 +376,14 @@ test("ensureSkillPresent does not mark a partial package upgrade complete", asyn
     await installWorkflow({ paths, force: false });
     await writePackageFixture(paths.packageRoot, { version: "2.0.0" });
     await writeFixtureFile(paths.packageRoot, "skills/example/SKILL.md", "# Example v2\n");
-    await writeFixtureFile(paths.packageRoot, "lib/templates/workflow/AGENTS.md", "policy=v2\n");
+    await writeFixtureFile(paths.packageRoot, "README.md", "policy=v2\n");
 
     await ensureSkillPresent(paths, "example");
 
     const metadata = await readInstallMetadata(paths);
     assert.equal(metadata.packageVersion, "2.0.0");
     assert.equal(Object.hasOwn(metadata, "workflowInstalled"), false);
-    assert.match(await readFile(join(paths.agentsDir, "AGENTS.md"), "utf8"), /Use local codebase retrieval/u);
+    assert.match(await readFile(join(paths.agentsDir, "README.md"), "utf8"), /AbelWorkflow/u);
   });
 });
 
@@ -403,7 +451,7 @@ test("ensureSkillPresent rejects the removed agentsDir string overload", async (
 
 test("failed link phase writes only incomplete metadata", async () => {
   await withFixture(async ({ paths }) => {
-    await writeFixtureFile(paths.homeDir, ".claude/commands", "blocking file\n");
+    await writeFixtureFile(paths.homeDir, ".claude/skills", "blocking file\n");
 
     await assert.rejects(installWorkflow({
       paths,
@@ -413,7 +461,7 @@ test("failed link phase writes only incomplete metadata", async () => {
     const metadata = await readInstallMetadata(paths);
     assert.equal(metadata.schemaVersion, 2);
     assert.equal(Object.hasOwn(metadata, "workflowInstalled"), false);
-    assert.match(await readFile(join(paths.agentsDir, "AGENTS.md"), "utf8"), /Use local codebase retrieval/u);
+    assert.match(await readFile(join(paths.agentsDir, "README.md"), "utf8"), /AbelWorkflow/u);
   });
 });
 
@@ -421,8 +469,8 @@ test("a mid-provider link failure records links created before the error", {
   skip: process.platform === "win32"
 }, async () => {
   await withFixture(async ({ paths }) => {
-    const commandsDir = join(paths.homeDir, ".claude", "commands");
-    const agentsTarget = join(paths.homeDir, ".claude", "CLAUDE.md");
+    const commandsDir = join(paths.homeDir, ".codex", "skills");
+    const agentsTarget = join(paths.homeDir, ".claude", "skills/example");
     await mkdir(commandsDir, { recursive: true });
     await chmod(commandsDir, 0o500);
     try {
@@ -433,17 +481,17 @@ test("a mid-provider link failure records links created before the error", {
 
     const metadata = await readInstallMetadata(paths);
     assert.equal(Object.hasOwn(metadata, "workflowInstalled"), false);
-    assert.equal(metadata.linkedTargets[agentsTarget].sourcePath, join(paths.agentsDir, "AGENTS.md"));
-    assert.equal((await stat(agentsTarget)).isFile(), true);
+    assert.equal(metadata.linkedTargets[agentsTarget].sourcePath, join(paths.agentsDir, "skills/example"));
+    assert.equal((await stat(agentsTarget)).isDirectory(), true);
   });
 });
 
 test("a thrown link conflict revokes completion from an earlier install", async () => {
   await withFixture(async ({ paths }) => {
     await installWorkflow({ paths, force: false });
-    const commandsDir = join(paths.homeDir, ".claude/commands");
+    const commandsDir = join(paths.homeDir, ".claude/skills");
     await rm(commandsDir, { recursive: true, force: true });
-    await writeFixtureFile(paths.homeDir, ".claude/commands", "blocking file\n");
+    await writeFixtureFile(paths.homeDir, ".claude/skills", "blocking file\n");
 
     await assert.rejects(installWorkflow({ paths, force: false }), /conflict/u);
 
@@ -456,8 +504,8 @@ test("an asset write failure revokes completion from an earlier install", {
 }, async () => {
   await withFixture(async ({ paths }) => {
     await installWorkflow({ paths, force: false });
-    const commandsDir = join(paths.agentsDir, "commands");
-    await writeFixtureFile(paths.packageRoot, "lib/templates/workflow/commands/abel-init.md", "# init v2\n");
+    const commandsDir = join(paths.agentsDir, "skills/example");
+    await writeFixtureFile(paths.packageRoot, "skills/example/SKILL.md", "# init v2\n");
     await chmod(commandsDir, 0o500);
     try {
       await assert.rejects(installWorkflow({ paths, force: false }), (error) => error?.code === "EACCES");
@@ -494,14 +542,14 @@ test("asset preflight failures revoke completion for full and partial sync", asy
 
 test("asset conflicts prevent completion metadata on a new install", async () => {
   await withFixture(async ({ paths }) => {
-    await writeFixtureFile(paths.agentsDir, "AGENTS.md", "custom policy\n");
+    await writeFixtureFile(paths.agentsDir, "README.md", "custom policy\n");
 
     const result = await installWorkflow({ paths, force: false });
     const metadata = await readInstallMetadata(paths);
 
-    assert.ok(result.conflicts.includes("AGENTS.md"));
+    assert.ok(result.conflicts.includes("README.md"));
     assert.equal(Object.hasOwn(metadata, "workflowInstalled"), false);
-    assert.equal(Object.hasOwn(metadata.managedFiles, "AGENTS.md"), false);
+    assert.equal(Object.hasOwn(metadata.managedFiles, "README.md"), false);
   });
 });
 
@@ -509,20 +557,20 @@ test("a later conflict revokes previously complete install metadata", async () =
   await withFixture(async ({ paths }) => {
     await installWorkflow({ paths, force: false });
     assert.equal((await readInstallMetadata(paths)).workflowInstalled, true);
-    await writeFixtureFile(paths.agentsDir, "AGENTS.md", "custom policy\n");
+    await writeFixtureFile(paths.agentsDir, "README.md", "custom policy\n");
 
     const result = await installWorkflow({ paths, force: false });
     const metadata = await readInstallMetadata(paths);
 
-    assert.ok(result.conflicts.includes("AGENTS.md"));
+    assert.ok(result.conflicts.includes("README.md"));
     assert.equal(Object.hasOwn(metadata, "workflowInstalled"), false);
-    assert.ok(Object.hasOwn(metadata.managedFiles, "AGENTS.md"));
+    assert.ok(Object.hasOwn(metadata.managedFiles, "README.md"));
   });
 });
 
 test("a provider link conflict also revokes previously complete install metadata", async () => {
   await withFixture(async ({ paths }) => {
-    const target = join(paths.homeDir, ".codex", "AGENTS.md");
+    const target = join(paths.homeDir, ".codex", "skills/example");
     await installWorkflow({ paths, force: false });
     await rm(target);
     await writeFixtureFile(target, "", "user provider policy\n");

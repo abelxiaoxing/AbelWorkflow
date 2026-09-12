@@ -9,7 +9,8 @@
     "test:python": "python -B -m unittest discover -s test",
     "test:dev-browser": "npm test --prefix skills/dev-browser",
     "test:contracts": "node --test test/runtime-doc-contracts.test.mjs test/cli-args.test.mjs",
-    "typecheck": "npm run typecheck --prefix skills/dev-browser",
+    "typecheck": "npm run typecheck --prefix skills/dev-browser && npm run typecheck:pi",
+    "typecheck:pi": "tsc -p tsconfig.pi.json",
     "build": "npm run build --prefix skills/dev-browser",
     "prepack": "npm run build",
     "check:docs": "node --test test/docs-contracts.test.mjs test/runtime-doc-contracts.test.mjs",
@@ -47,6 +48,11 @@
   },
   "packageManager": "npm@10.9.2",
   "license": "MIT",
+  "devDependencies": {
+    "@earendil-works/pi-coding-agent": "0.85.1",
+    "@types/node": "22.20.1",
+    "typescript": "5.9.3"
+  },
   "dependencies": {
     "@clack/prompts": "^1.2.0",
     "picocolors": "^1.1.1",

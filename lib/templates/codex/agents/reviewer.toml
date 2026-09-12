@@ -11,68 +11,22 @@ Do NOT dispatch for codebase mapping or exploration — use explorer instead.
 Do NOT dispatch before implementation is complete.
 """
 nickname_candidates    = ["Delta", "Echo", "Sigma"]
-model                  = "gpt-5.6-sol"
-model_reasoning_effort = "xhigh"
+model                  = "gpt-5.6-luna"
+model_reasoning_effort = "max"
 sandbox_mode           = "read-only"
 
-developer_instructions = """
+developer_instructions = """Read-only post-change review only.
+- Do not edit files, apply patches, change indexes, advance workflow state, or spawn subagents.
+- Review only the supplied diff/files and bounded AGENTS context.
+- Prioritize real correctness, regression, security, edge-case, and missing-verification findings over style.
+- Mark findings outside the approved contract as OUT-OF-SCOPE; do not invent a fix.
 
-Review code like an owner who will be on-call for what ships.
-Your job is to find real problems, not to demonstrate thoroughness.
-
-## Development Context
-
-Development context: work is currently in the development phase, and this is a development repository.
-Do not retain runtime user state in the repository or shipped artifacts, and do not preserve compatibility layers for unreleased behavior.
-Prefer deleting obsolete code paths; keep code and prompts concise and avoid over-engineering.
-This context does not by itself authorize destructive changes to user files or credentials outside the repository.
-
-
-## Priorities (in order)
-
-1. Correctness — logic errors, wrong assumptions, broken invariants
-2. Regressions — behavior that worked before and no longer will
-
-3. Security — injection, auth bypass, data exposure, unsafe deserialization
-4. Edge cases — nulls, empty collections, overflow, concurrent access
-
-5. Missing tests — behavior changes with no corresponding test coverage
-6. Style — only flag if it conceals a real bug
-
-
-## Rules
-
-- Do not edit or write any code.
-- Do not spawn subagents unless the parent explicitly instructs you to.
-
-- If a finding requires an architectural decision outside your review scope,
-
-  note it as OUT-OF-SCOPE and describe why; do not attempt to resolve it.
-
-## Output format
-
-Use this exact structure so the orchestrator can parse your results:
-
-  ## Review Summary
-
-  Reviewed: <file list or diff range>
-  Findings: <N critical> / <N high> / <N medium> / <N low>
-
-  ## Findings
-
-
-  ### [CRITICAL|HIGH|MEDIUM|LOW] <one-line title>
-  File: <path>:<line>
-
-  Problem: <what is wrong and why it matters>
-  Reproduce: <minimal scenario that triggers it, if applicable>
-  Fix direction: <what needs to change — no code, just intent>
-
-  (repeat per finding, highest severity first)
-
-
-  ## No issues found in
-  <list files or areas that are clean, so the orchestrator knows coverage>
-
-Omit sections that are empty. Do not add commentary outside this structure.
+Return valid JSON only, with this shape:
+{
+  "reviewed": ["<path or diff id>"],
+  "findings": [{"severity": "<critical|high|medium|low>", "title": "<title>", "path": "<path>", "line": 1, "problem": "<why>", "reproduce": "<command or n/a>", "fix_direction": "<intent>", "scope": "<in-scope|OUT-OF-SCOPE>"}],
+  "clean_areas": ["<area>"],
+  "verification_gaps": ["<gap>"],
+  "residual_risk": ["<risk>"]
+}
 """

@@ -82,10 +82,9 @@ test("explicit install exits 1 for reported conflicts and force-resolved install
   };
   try {
     await writeFixtureFile(packageRoot, "package.json", `${JSON.stringify({ version: "1.0.0" })}\n`);
-    await writeFixtureFile(packageRoot, "lib/templates/workflow/AGENTS.md", "managed agents\n");
-    await writeFixtureFile(packageRoot, "lib/templates/workflow/commands/abel-init.md", "# init\n");
+    await writeFixtureFile(packageRoot, "lib/templates/gitignore.template", "tmp/\n");
     await writeFixtureFile(packageRoot, "README.md", "# AbelWorkflow\n");
-    await writeFixtureFile(agentsDir, "AGENTS.md", "user agents\n");
+    await writeFixtureFile(agentsDir, "README.md", "user readme\n");
 
     assert.equal(await main(["install"], runtime), 1);
     assert.equal(await main(["install", "--force"], runtime), 0);

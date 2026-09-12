@@ -9,7 +9,6 @@ import {
   buildPiAuthConfig,
   buildPiModelsConfig,
   buildPiSettingsConfig,
-  configurePiApi,
   persistPiConfiguration,
   readExistingPiConfiguration,
   resolveExistingPiApiConfig
@@ -174,131 +173,6 @@ test("Pi existing config reads only the dedicated provider", () => {
     modelIds: ["model-a", "model-b"],
     defaultModel: "model-a"
   });
-});
-
-test("configurePiApi deploys Extensions before creating only abelworkflow", async () => {
-  const root = await mkdtemp(join(tmpdir(), "abelworkflow-provider-pi-"));
-  const agentDir = join(root, ".pi", "agent");
-  const paths = {
-    homeDir: root,
-    piAuthPath: join(agentDir, "auth.json"),
-    piModelsPath: join(agentDir, "models.json"),
-    piSettingsPath: join(agentDir, "settings.json")
-  };
-  const answers = ["https://relay.example/v1/responses", "model-a,model-b", "model-b"];
-  let extensionsPresent = false;
-
-  try {
-    await configurePiApi(paths, async (inputPaths, continuation) => {
-      assert.equal(inputPaths, paths);
-      extensionsPresent = true;
-      return continuation(async () => {});
-    }, {
-      assertNotCancelled: () => {},
-      passwordOrExisting: async () => "relay-key",
-      selectOrCancel: async () => assert.fail("endpoint should infer the API")
-    }, {
-      text: async (options) => {
-        const answer = answers.shift();
-        assert.equal(options.validate(answer), undefined);
-        return answer;
-      }
-    });
-
-    assert.equal(extensionsPresent, true);
-    assert.deepEqual(JSON.parse(await readFile(paths.piAuthPath, "utf8")), {
-      abelworkflow: { type: "api_key", key: "relay-key" }
-    });
-    assert.deepEqual(JSON.parse(await readFile(paths.piSettingsPath, "utf8")), {
-      defaultProvider: "abelworkflow",
-      defaultModel: "model-b",
-      defaultThinkingLevel: "xhigh"
-    });
-    assert.deepEqual(JSON.parse(await readFile(paths.piModelsPath, "utf8")), {
-      providers: {
-        abelworkflow: {
-          baseUrl: "https://relay.example/v1",
-          api: "openai-responses",
-          apiKey: "relay-key",
-          compat: { supportsDeveloperRole: false },
-          models: [
-            {
-              id: "model-a",
-              name: "model-a",
-              reasoning: true,
-              input: ["text", "image"],
-              thinkingLevelMap: {
-                off: null,
-                minimal: "low",
-                low: null,
-                medium: null,
-                high: null,
-                xhigh: "xhigh",
-                max: "max"
-              },
-              contextWindow: 262144,
-              maxTokens: 131072
-            },
-            {
-              id: "model-b",
-              name: "model-b",
-              reasoning: true,
-              input: ["text", "image"],
-              thinkingLevelMap: {
-                off: null,
-                minimal: "low",
-                low: null,
-                medium: null,
-                high: null,
-                xhigh: "xhigh",
-                max: "max"
-              },
-              contextWindow: 262144,
-              maxTokens: 131072
-            }
-          ]
-        }
-      }
-    });
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-});
-
-test("configurePiApi does not write configuration after its deployment guard expires", async () => {
-  const root = await mkdtemp(join(tmpdir(), "abelworkflow-provider-pi-guard-"));
-  const agentDir = join(root, ".pi", "agent");
-  const paths = {
-    homeDir: root,
-    piAuthPath: join(agentDir, "auth.json"),
-    piModelsPath: join(agentDir, "models.json"),
-    piSettingsPath: join(agentDir, "settings.json")
-  };
-  const answers = ["https://relay.example/v1/responses", "model", "model"];
-  let guardCalls = 0;
-
-  try {
-    await assert.rejects(configurePiApi(paths, async (_paths, continuation) => continuation(async () => {
-      guardCalls += 1;
-      if (guardCalls > 1) throw new Error("Deployment root changed");
-    }), {
-      assertNotCancelled: () => {},
-      passwordOrExisting: async () => "relay-key",
-      selectOrCancel: async () => assert.fail("endpoint should infer the API")
-    }, {
-      text: async ({ validate }) => {
-        const answer = answers.shift();
-        assert.equal(validate(answer), undefined);
-        return answer;
-      }
-    }), /Deployment root changed/u);
-
-    for (const path of [paths.piAuthPath, paths.piModelsPath, paths.piSettingsPath]) {
-      await assert.rejects(readFile(path), (error) => error.code === "ENOENT");
-    }
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
 });
 
 test("Pi reads auth before models and settings", async () => {

@@ -78,8 +78,7 @@ test("npm pack contains required runtime files and excludes development or user 
     "extensions/gpt-responses-compat.ts",
     "lib/cli/main.mjs",
     "lib/templates/codex/config-base.toml",
-    "lib/templates/workflow/AGENTS.md",
-    "lib/templates/workflow/gitignore.template",
+    "lib/templates/gitignore.template",
     "skills/context7-auto-research/context7-api.cjs",
     "skills/dev-browser/dist/scripts/start.js",
     "skills/dev-browser/dist/src/client.js",
@@ -93,8 +92,10 @@ test("npm pack contains required runtime files and excludes development or user 
   }
 
   const forbidden = files.filter((path) =>
+    path.startsWith("lib/templates/workflow/") ||
     (path === ".skill-lock.json" || path.endsWith("/.skill-lock.json")) ||
     path === "AGENTS.md" ||
+    path === "tsconfig.pi.json" ||
     path.endsWith("/.gitignore") ||
     path.startsWith("commands/") ||
     path.startsWith("docs/") ||

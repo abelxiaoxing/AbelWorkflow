@@ -191,9 +191,7 @@ test("Codex API config restores the modern base template", () => {
   assert.equal(parsed.model_providers.abelworkflow.supports_websockets, true);
 
   assert.match(parsed.developer_instructions, /active workflow command.*takes? precedence/isu);
-  assert.match(parsed.developer_instructions, /\/abel-design/u);
-  assert.match(parsed.developer_instructions, /\/abel-implement/u);
-  assert.match(parsed.developer_instructions, /\/abel-diagnose/u);
+  assert.doesNotMatch(parsed.developer_instructions, /\/abel-/u);
   assert.match(parsed.developer_instructions, /simple.*parent agent.*directly/isu);
   assert.match(parsed.developer_instructions, /explorer.*planner.*worker.*reviewer.*default/isu);
   assert.match(parsed.developer_instructions, /parent agent owns.*synthesis.*integration/isu);
@@ -225,8 +223,27 @@ test("Codex template merge upgrades the published v0.9.0 template", () => {
   }
   assert.equal(Object.hasOwn(parsed.features, "js_repl"), false);
   assert.equal(Object.hasOwn(parsed.features, "responses_websockets_v2"), false);
-  assert.match(parsed.developer_instructions, /\/abel-design/u);
+  assert.doesNotMatch(parsed.developer_instructions, /\/abel-/u);
   assert.doesNotMatch(parsed.developer_instructions, /\/oc:\*/u);
+});
+
+test("Codex template merge upgrades pre-Cadence defaults and preserves customized instructions", () => {
+  const previous = readFileSync(new URL("fixtures/codex-pre-cadence.toml", import.meta.url), "utf8");
+  for (const customized of [false, true]) {
+    const current = (customized ? previous.replace("Act as the parent", "Custom: act as the parent") : previous)
+      .replace('model = "gpt-5.6-sol"', 'model = "gpt-5.5"')
+      .replace('approval_policy = "never"', 'approval_policy = "on-request"')
+      .replace('sandbox_mode = "danger-full-access"', 'sandbox_mode = "workspace-write"');
+    const result = parse(buildCodexConfigContent(current, {
+      templateContent,
+      providerName: "AbelWorkflow",
+      baseUrl: "https://example.com/v1"
+    }));
+    assert.equal(result.developer_instructions, parse(customized ? current : templateContent).developer_instructions);
+    assert.equal(result.model, "gpt-5.5");
+    assert.equal(result.approval_policy, "on-request");
+    assert.equal(result.sandbox_mode, "workspace-write");
+  }
 });
 
 test("Codex template merge fills only missing defaults and preserves user values", () => {

@@ -24,27 +24,7 @@ This context does not by itself authorize destructive changes to user files or c
 - Rely only on project code plus `grok/context7` results
 - If information is insufficient or uncertain, state it explicitly
 
-## Workflow
-
-```
-/abel-init → /abel-design → /abel-implement(TDD)
-                           ↘ /abel-diagnose (bug fix)
-```
-
 ## Universal Constraints
 
 1. Use `unified diff patch` format for proposed/applied changes
 2. Before applying changes, state assumptions and unknowns explicitly; stop and ask the user on any critical unknown
-
-## Stage Skill Matrix
-
-| Skill | Design | Implement | Diagnose | Capability & Triggers |
-| --- | :---: | :---: | :---: | --- |
-| /grok-search | ✅ | ❌ | ✅ | Deep research, concept understanding. Trigger: architectural patterns, best practices |
-| /context7-auto-research | ✅ | ✅ | ✅ | Official docs retrieval. Trigger: framework/library usage, APIs |
-| /dev-browser | ○ | ✅ | ✅ | Browser automation. Trigger: E2E testing, UI verification |
-| /time | ○ | ✅ | ○ | Time/timezone operations. Trigger: scheduling logic |
-
-Legend: ✅ Primary, ○ Optional, ❌ Forbidden
-
-OpenSpec commands: `/opsx:propose` `/opsx:explore` `/opsx:apply` `/opsx:update` `/opsx:sync` `/opsx:archive` `openspec view` `openspec status`

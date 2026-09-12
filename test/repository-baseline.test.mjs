@@ -46,6 +46,8 @@ test("root quality scripts cover every repository test boundary", () => {
   assert.equal(packageJson.scripts["test:node"], "node --test test/*.test.mjs");
   assert.match(packageJson.scripts["test:python"], /unittest discover/u);
   assert.match(packageJson.scripts["test:dev-browser"], /skills\/dev-browser/u);
+  assert.match(packageJson.scripts.typecheck, /npm run typecheck:pi/u);
+  assert.equal(packageJson.scripts["typecheck:pi"], "tsc -p tsconfig.pi.json");
   assert.equal(packageJson.scripts.check.split(" && ")[0], "npm run build");
 
   for (const script of [

@@ -28,18 +28,15 @@ async function withFixture(run) {
   const root = await mkdtemp(join(tmpdir(), "abelworkflow-assets-"));
   const packageRoot = join(root, "source");
   const agentsDir = join(root, "deploy");
-  const workflowTemplateRoot = join(packageRoot, "lib", "templates", "workflow");
   const paths = {
     packageRoot,
     agentsDir,
-    workflowTemplateRoot,
     installMetadataName: ".abelworkflow-install.json"
   };
   try {
     await writeFixtureFile(packageRoot, "package.json", `${JSON.stringify({ version: "1.0.0" })}\n`);
-    await writeFixtureFile(workflowTemplateRoot, "AGENTS.md", "policy=Use local codebase retrieval\n");
-    await writeFixtureFile(workflowTemplateRoot, "commands/abel-init.md", "# init\n");
-    await writeFixtureFile(workflowTemplateRoot, "gitignore.template", "tmp/\n");
+    await writeFixtureFile(packageRoot, "skills/extra/notes.md", "# init\n");
+    await writeFixtureFile(packageRoot, "lib/templates/gitignore.template", "tmp/\n");
     await writeFixtureFile(packageRoot, "README.md", "# AbelWorkflow\n");
     await writeFixtureFile(packageRoot, "skills/example/SKILL.md", "# Example\n");
     await writeFixtureFile(packageRoot, "skills/example/gitignore.template", ".env\n");
@@ -68,9 +65,19 @@ async function persistSyncMetadata(paths, syncResult, previousMetadata = syncRes
   return metadata;
 }
 
+test("asset sync excludes cadence commands and abel skills", async () => {
+  await withFixture(async ({ paths }) => {
+    await writeFixtureFile(paths.packageRoot, "lib/templates/workflow/commands/abel-init.md", "obsolete\n");
+    await writeFixtureFile(paths.packageRoot, "skills/abel-design/SKILL.md", "obsolete\n");
+    const result = await syncManagedFiles({ paths });
+    assert.equal(Object.hasOwn(result.managedFiles, "commands/abel-init.md"), false);
+    assert.equal(Object.hasOwn(result.managedFiles, "skills/abel-design/SKILL.md"), false);
+  });
+});
+
 test("asset sync copies immutable templates and never manages user state", async () => {
   await withFixture(async ({ paths }) => {
-    const sourceAgents = await readFile(join(paths.workflowTemplateRoot, "AGENTS.md"), "utf8");
+    const sourceAgents = await readFile(join(paths.packageRoot, "lib/templates/gitignore.template"), "utf8");
     await writeFixtureFile(paths.agentsDir, ".skill-lock.json", "{\"user\":true}\n");
     await writeFixtureFile(paths.agentsDir, "skills/user/SKILL.md", "# User\n");
 
@@ -79,8 +86,8 @@ test("asset sync copies immutable templates and never manages user state", async
       force: false
     });
 
-    assert.equal(await readFile(join(paths.workflowTemplateRoot, "AGENTS.md"), "utf8"), sourceAgents);
-    assert.match(await readFile(join(paths.agentsDir, "AGENTS.md"), "utf8"), /Use local codebase retrieval/u);
+    assert.equal(await readFile(join(paths.packageRoot, "lib/templates/gitignore.template"), "utf8"), sourceAgents);
+    assert.match(await readFile(join(paths.agentsDir, ".gitignore"), "utf8"), /tmp/u);
     assert.equal(await readFile(join(paths.agentsDir, ".skill-lock.json"), "utf8"), "{\"user\":true}\n");
     assert.equal(await readFile(join(paths.agentsDir, "skills/user/SKILL.md"), "utf8"), "# User\n");
     assert.equal(await readFile(join(paths.agentsDir, ".gitignore"), "utf8"), "tmp/\n");
@@ -98,7 +105,7 @@ test("asset sync copies immutable templates and never manages user state", async
     );
     assert.equal(Object.hasOwn(result.managedFiles, ".skill-lock.json"), false);
     assert.equal(Object.hasOwn(result.managedFiles, "extensions/gpt-responses-compat.ts"), true);
-    assert.ok(result.report.created.includes("AGENTS.md"));
+    assert.ok(result.report.created.includes(".gitignore"));
   });
 });
 
@@ -149,7 +156,7 @@ test("metadata v2 hashes and repeated sync are stable with zero writes", async (
     const metadata = await persistSyncMetadata(paths, first);
     assert.equal(metadata.schemaVersion, 2);
     assert.equal(metadata.packageVersion, "1.0.0");
-    assert.match(metadata.managedFiles["AGENTS.md"], /^[a-f0-9]{64}$/u);
+    assert.match(metadata.managedFiles[".gitignore"], /^[a-f0-9]{64}$/u);
     assert.equal(Object.hasOwn(metadata, "managedChildren"), false);
     assert.equal(Object.hasOwn(first, "managedChildren"), false);
     assert.equal(Object.hasOwn(metadata, "updatedAt"), false);
@@ -176,7 +183,7 @@ test("asset sync validates the package version before deployment writes", async 
     await assert.rejects(syncManagedFiles({ paths }), /Missing package version/u);
 
     await assert.rejects(
-      stat(join(paths.agentsDir, "AGENTS.md")),
+      stat(join(paths.agentsDir, ".gitignore")),
       (error) => error.code === "ENOENT"
     );
   });
@@ -195,7 +202,7 @@ test("asset sync preflights every selected manifest ancestor before deployment w
 
     await assert.rejects(syncManagedFiles({ paths }), /Invalid managed file path/u);
 
-    for (const relativePath of ["AGENTS.md", "README.md", "commands/abel-init.md"]) {
+    for (const relativePath of [".gitignore", "README.md", "skills/extra/notes.md"]) {
       await assert.rejects(
         stat(join(paths.agentsDir, relativePath)),
         (error) => error.code === "ENOENT"
@@ -212,7 +219,7 @@ test("partial sync backs up and updates only changed files", async () => {
   await withFixture(async ({ paths }) => {
     const first = await syncManagedFiles({ paths });
     await persistSyncMetadata(paths, first);
-    const unchangedPath = join(paths.agentsDir, "commands", "abel-init.md");
+    const unchangedPath = join(paths.agentsDir, "skills/extra", "notes.md");
     const changedPath = join(paths.agentsDir, "README.md");
     const fixedTime = new Date("2020-01-01T00:00:00.000Z");
     await utimes(unchangedPath, fixedTime, fixedTime);
@@ -222,7 +229,7 @@ test("partial sync backs up and updates only changed files", async () => {
     const result = await syncManagedFiles({ paths });
 
     assert.deepEqual(result.report.updated, ["README.md"]);
-    assert.ok(result.report.unchanged.includes("commands/abel-init.md"));
+    assert.ok(result.report.unchanged.includes("skills/extra/notes.md"));
     assert.equal((await stat(unchangedPath)).mtimeMs, fixedTime.getTime());
     assert.notEqual((await stat(changedPath)).mtimeMs, fixedTime.getTime());
     assert.equal(
@@ -230,8 +237,8 @@ test("partial sync backs up and updates only changed files", async () => {
       1
     );
     assert.equal(
-      (await readdirNames(join(paths.agentsDir, "commands")))
-        .some((name) => name.startsWith("abel-init.md.abelworkflow.bak.")),
+      (await readdirNames(join(paths.agentsDir, "skills/extra")))
+        .some((name) => name.startsWith("notes.md.abelworkflow.bak.")),
       false
     );
   });
@@ -242,15 +249,15 @@ for (const { label, relativePath, force } of [
   { label: "Windows parent traversal", relativePath: "..\\victim", force: true },
   { label: "POSIX absolute path", relativePath: "/victim", force: true },
   { label: "Windows absolute path", relativePath: "C:\\victim", force: true },
-  { label: "noncanonical manifest alias", relativePath: "commands/./abel-init.md", force: false }
+  { label: "noncanonical manifest alias", relativePath: "skills/extra/./notes.md", force: false }
 ]) {
   test(`metadata v2 rejects ${label} before filesystem mutation`, async () => {
     await withFixture(async ({ root, paths }) => {
       const victimPath = join(root, "victim");
-      const commandPath = join(paths.agentsDir, "commands", "abel-init.md");
+      const commandPath = join(paths.agentsDir, "skills/extra", "notes.md");
       await writeFile(victimPath, "outside\n", "utf8");
-      await writeFixtureFile(paths.agentsDir, "AGENTS.md", "deployed agents\n");
-      await writeFixtureFile(paths.agentsDir, "commands/abel-init.md", "deployed command\n");
+      await writeFixtureFile(paths.agentsDir, ".gitignore", "deployed agents\n");
+      await writeFixtureFile(paths.agentsDir, "skills/extra/notes.md", "deployed command\n");
       await writeInstallMetadata(paths, {
         schemaVersion: 2,
         managedFiles: {
@@ -266,7 +273,7 @@ for (const { label, relativePath, force } of [
       );
 
       assert.equal(await readFile(victimPath, "utf8"), "outside\n");
-      assert.equal(await readFile(join(paths.agentsDir, "AGENTS.md"), "utf8"), "deployed agents\n");
+      assert.equal(await readFile(join(paths.agentsDir, ".gitignore"), "utf8"), "deployed agents\n");
       assert.equal(await readFile(commandPath, "utf8"), "deployed command\n");
       await assert.rejects(
         readFile(join(paths.agentsDir, "README.md")),
@@ -311,29 +318,29 @@ test("user-modified managed files conflict normally and force only exact manifes
   await withFixture(async ({ paths }) => {
     const first = await syncManagedFiles({ paths });
     await persistSyncMetadata(paths, first);
-    await writeFixtureFile(paths.agentsDir, "AGENTS.md", "user agents\n");
+    await writeFixtureFile(paths.agentsDir, ".gitignore", "user agents\n");
     await writeFixtureFile(paths.agentsDir, ".skill-lock.json", "{\"user\":true}\n");
     await writeFixtureFile(paths.agentsDir, "unknown.txt", "keep\n");
 
     const normal = await syncManagedFiles({ paths, force: false });
-    assert.equal(await readFile(join(paths.agentsDir, "AGENTS.md"), "utf8"), "user agents\n");
-    assert.ok(normal.report.conflicts.includes("AGENTS.md"));
-    assert.equal(normal.managedFiles["AGENTS.md"], first.managedFiles["AGENTS.md"]);
+    assert.equal(await readFile(join(paths.agentsDir, ".gitignore"), "utf8"), "user agents\n");
+    assert.ok(normal.report.conflicts.includes(".gitignore"));
+    assert.equal(normal.managedFiles[".gitignore"], first.managedFiles[".gitignore"]);
 
     const forced = await syncManagedFiles({ paths, force: true });
-    assert.match(await readFile(join(paths.agentsDir, "AGENTS.md"), "utf8"), /Use local codebase retrieval/u);
-    assert.ok(forced.report.updated.includes("AGENTS.md"));
+    assert.match(await readFile(join(paths.agentsDir, ".gitignore"), "utf8"), /tmp/u);
+    assert.ok(forced.report.updated.includes(".gitignore"));
     assert.equal(await readFile(join(paths.agentsDir, ".skill-lock.json"), "utf8"), "{\"user\":true}\n");
     assert.equal(await readFile(join(paths.agentsDir, "unknown.txt"), "utf8"), "keep\n");
-    assert.equal((await readdirNames(paths.agentsDir)).some((name) => name.startsWith("AGENTS.md.abelworkflow.bak.")), true);
+    assert.equal((await readdirNames(paths.agentsDir)).some((name) => name.startsWith(".gitignore.abelworkflow.bak.")), true);
   });
 });
 
 test("unowned collisions are not claimed and force never moves obstructing directories", async () => {
   await withFixture(async ({ paths }) => {
     await writeFixtureFile(paths.agentsDir, "README.md", "user readme\n");
-    await mkdir(join(paths.agentsDir, "AGENTS.md"), { recursive: true });
-    await writeFixtureFile(join(paths.agentsDir, "AGENTS.md"), ".env", "SECRET=keep\n");
+    await mkdir(join(paths.agentsDir, ".gitignore"), { recursive: true });
+    await writeFixtureFile(join(paths.agentsDir, ".gitignore"), ".env", "SECRET=keep\n");
 
     const normal = await syncManagedFiles({
       paths,
@@ -347,9 +354,9 @@ test("unowned collisions are not claimed and force never moves obstructing direc
       force: true
     });
 
-    assert.ok(result.report.conflicts.includes("AGENTS.md"));
-    assert.equal(Object.hasOwn(result.managedFiles, "AGENTS.md"), false);
-    assert.equal(await readFile(join(paths.agentsDir, "AGENTS.md", ".env"), "utf8"), "SECRET=keep\n");
+    assert.ok(result.report.conflicts.includes(".gitignore"));
+    assert.equal(Object.hasOwn(result.managedFiles, ".gitignore"), false);
+    assert.equal(await readFile(join(paths.agentsDir, ".gitignore", ".env"), "utf8"), "SECRET=keep\n");
     assert.match(await readFile(join(paths.agentsDir, "README.md"), "utf8"), /AbelWorkflow/u);
     assert.equal(result.managedFiles["README.md"].length, 64);
   });
@@ -393,14 +400,14 @@ test("managed asset symlinks conflict normally and are backed up before forced r
 
 test("removed managed files are deleted only when unchanged or forced", async () => {
   await withFixture(async ({ paths }) => {
-    const commandPath = join(paths.agentsDir, "commands", "abel-init.md");
-    const sourceCommandPath = join(paths.workflowTemplateRoot, "commands", "abel-init.md");
+    const commandPath = join(paths.agentsDir, "skills/extra", "notes.md");
+    const sourceCommandPath = join(paths.packageRoot, "skills/extra", "notes.md");
     const first = await syncManagedFiles({ paths });
     await persistSyncMetadata(paths, first);
     await rm(sourceCommandPath);
 
     const removed = await syncManagedFiles({ paths });
-    assert.ok(removed.report.removed.includes("commands/abel-init.md"));
+    assert.ok(removed.report.removed.includes("skills/extra/notes.md"));
     await assert.rejects(readFile(commandPath), (error) => error.code === "ENOENT");
 
     await writeFile(sourceCommandPath, "# restored\n", "utf8");
@@ -410,18 +417,18 @@ test("removed managed files are deleted only when unchanged or forced", async ()
     await rm(sourceCommandPath);
 
     const conflicted = await syncManagedFiles({ paths });
-    assert.ok(conflicted.report.conflicts.includes("commands/abel-init.md"));
+    assert.ok(conflicted.report.conflicts.includes("skills/extra/notes.md"));
     assert.equal(
-      conflicted.managedFiles["commands/abel-init.md"],
-      restored.managedFiles["commands/abel-init.md"]
+      conflicted.managedFiles["skills/extra/notes.md"],
+      restored.managedFiles["skills/extra/notes.md"]
     );
     assert.equal(await readFile(commandPath, "utf8"), "user command\n");
     await persistSyncMetadata(paths, conflicted);
 
     const forced = await syncManagedFiles({ paths, force: true });
-    assert.ok(forced.report.removed.includes("commands/abel-init.md"));
-    assert.equal((await readdirNames(join(paths.agentsDir, "commands")))
-      .some((name) => name.startsWith("abel-init.md.abelworkflow.bak.")), true);
+    assert.ok(forced.report.removed.includes("skills/extra/notes.md"));
+    assert.equal((await readdirNames(join(paths.agentsDir, "skills/extra")))
+      .some((name) => name.startsWith("notes.md.abelworkflow.bak.")), true);
   });
 });
 
@@ -429,7 +436,7 @@ test("pathPrefix syncs and prunes only matching managed files", async () => {
   await withFixture(async ({ paths }) => {
     const first = await syncManagedFiles({ paths });
     await persistSyncMetadata(paths, first);
-    await rm(join(paths.workflowTemplateRoot, "commands/abel-init.md"));
+    await rm(join(paths.packageRoot, "skills/extra/notes.md"));
     await writeFixtureFile(paths.packageRoot, "skills/example/SKILL.md", "# Example v2\n");
 
     const result = await syncManagedFiles({ paths, pathPrefix: "skills/example/" });
@@ -441,25 +448,25 @@ test("pathPrefix syncs and prunes only matching managed files", async () => {
       "# Example v2\n"
     );
     assert.equal(
-      await readFile(join(paths.agentsDir, "commands/abel-init.md"), "utf8"),
+      await readFile(join(paths.agentsDir, "skills/extra/notes.md"), "utf8"),
       "# init\n"
     );
-    assert.ok(Object.hasOwn(result.managedFiles, "commands/abel-init.md"));
+    assert.ok(Object.hasOwn(result.managedFiles, "skills/extra/notes.md"));
     assert.ok(Object.hasOwn(result.managedFiles, "README.md"));
-    assert.equal(result.managedFiles["AGENTS.md"], first.managedFiles["AGENTS.md"]);
+    assert.equal(result.managedFiles[".gitignore"], first.managedFiles[".gitignore"]);
   });
 });
 
 test("force preserves an obstructing directory at a stale managed file path and drops ownership", async () => {
   await withFixture(async ({ paths }) => {
-    const relativePath = "commands/abel-init.md";
+    const relativePath = "skills/extra/notes.md";
     const targetPath = join(paths.agentsDir, relativePath);
     const first = await syncManagedFiles({ paths });
     await persistSyncMetadata(paths, first);
     await rm(targetPath);
     await mkdir(targetPath, { recursive: true });
     await writeFixtureFile(targetPath, ".env", "SECRET=keep\n");
-    await rm(join(paths.workflowTemplateRoot, relativePath));
+    await rm(join(paths.packageRoot, relativePath));
 
     const result = await syncManagedFiles({ paths, force: true });
 

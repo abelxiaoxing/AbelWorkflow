@@ -56,7 +56,7 @@ describe("published runtime package", () => {
     );
     expect(packageJson.scripts.typecheck).toBe("tsc -p tsconfig.json --noEmit");
     expect(rootPackageJson.scripts.build).toBe("npm run build --prefix skills/dev-browser");
-    expect(rootPackageJson.scripts.typecheck).toBe("npm run typecheck --prefix skills/dev-browser");
+    expect(rootPackageJson.scripts.typecheck.split(" && ")).toContain("npm run typecheck --prefix skills/dev-browser");
     expect(rootPackageJson.scripts.prepack).toBe("npm run build");
   });
 

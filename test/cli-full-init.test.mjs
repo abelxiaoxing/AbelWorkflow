@@ -44,6 +44,70 @@ function scriptedRuntime(decisions, events) {
   };
 }
 
+function usePiActions(runtime) {
+  delete runtime.installPi;
+  delete runtime.configurePi;
+  runtime.pi = {
+    success: () => {},
+    warn: () => {},
+    installCli: async () => true,
+    withExtensionsPresent: async (_paths, continuation) => continuation(async () => {}),
+    promptConfiguration: async () => ({}),
+    persistConfiguration: async () => {}
+  };
+  return runtime.pi;
+}
+
+test("full-init installs cadence only after Pi CLI installation", async () => {
+  for (const [install, configure] of [[true, true], [true, false], [false, true], [false, false]]) {
+    const runtime = scriptedRuntime([false, false, false, false, install, configure], []);
+    let installs = 0;
+    usePiActions(runtime).installCadence = async () => { installs += 1; };
+    await runFullInit({ paths: {} }, runtime);
+    assert.equal(installs, install ? 1 : 0);
+  }
+});
+
+test("declining the Pi CLI update does not install cadence during API configuration", async () => {
+  const runtime = scriptedRuntime([false, false, false, false, true, true], []);
+  let installs = 0;
+  const pi = usePiActions(runtime);
+  pi.installCadence = async () => { installs += 1; };
+  pi.installCli = async () => false;
+  await runFullInit({ paths: {} }, runtime);
+  assert.equal(installs, 0);
+});
+
+test("a failed cadence installation allows remaining initialization and produces an incomplete summary", async () => {
+  const events = [];
+  const runtime = scriptedRuntime([], events);
+  const warnings = [];
+  runtime.warn = (message) => warnings.push(message);
+  runtime.confirm = async () => true;
+  let installs = 0;
+  let configured = false;
+  const pi = usePiActions(runtime);
+  pi.installCadence = async () => {
+    installs += 1;
+    if (installs === 1) throw new Error("cadence failed");
+  };
+  pi.persistConfiguration = async () => {
+    configured = true;
+  };
+  await runFullInit({ paths: {} }, runtime);
+  assert.equal(configured, true);
+  assert.equal(installs, 1);
+  assert.ok(events.includes("configure:grok"));
+  assert.ok(events.includes("configure:context7"));
+  assert.equal(events.includes("success"), false);
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /cadence.*未完成/u);
+  await runFullInit({ paths: {} }, runtime);
+  assert.equal(configured, true);
+  assert.equal(installs, 2);
+  assert.ok(events.includes("success"));
+});
+
 test("full-init runs the install and accepted actions in prompt order", async () => {
   const events = [];
   await runFullInit(

@@ -1,6 +1,6 @@
 # AbelWorkflow
 
-AbelWorkflow 为 Codex、Claude Code 和 Pi 部署统一的 Skills、工作流命令、Agent 配置与 Pi Extensions。
+AbelWorkflow 为 Codex、Claude Code 和 Pi 部署 Skills、Agent 配置与 Pi Extensions。
 
 ## 环境要求
 
@@ -8,21 +8,17 @@ AbelWorkflow 为 Codex、Claude Code 和 Pi 部署统一的 Skills、工作流�
 - npm 10 或兼容版本
 - Linux、macOS 或原生 Windows
 
-## 工作流命令
+## Cadence 工作流
 
-| 命令 | 用途 |
-| --- | --- |
-| `/abel-init` | 初始化 OpenSpec 环境并验证工具链 |
-| `/abel-design` | 将需求整理为可实施、可验证的 OpenSpec 规格 |
-| `/abel-implement` | 按 Red → Green → Refactor 实施变更 |
-| `/abel-diagnose` | 基于证据定位根因并完成回归验证 |
+`abel-*` 工作流已迁移到 Pi 扩展 cadence，本安装器不再安装这些命令或 skills。安装/更新 Pi CLI 成功后会自动执行，也可在 Pi 菜单选择“安装/更新 cadence”单独安装或重试：
 
-```text
-/abel-init → /abel-design → /abel-implement(TDD)
-                           ↘ /abel-diagnose (bug fix)
+```bash
+pi install npm:@abelxiaoxing/cadence
 ```
 
-OpenSpec 命令保持独立：`/opsx:propose`、`/opsx:explore`、`/opsx:apply`、`/opsx:update`、`/opsx:sync`、`/opsx:archive`、`openspec view`、`openspec status`。
+cadence 自带 grok-search、context7 等配置；本安装器不再向 Pi 链接这两个独立 skills。Claude/Codex 的独立 skills 安装与密钥配置继续保留。自动安装 cadence 失败时会提示重试方式，完整初始化继续后续操作，并在最终摘要标明 cadence 未完成。
+
+配置 Pi API 只部署仓库自带扩展并保存本地配置，不调用 cadence 安装，不要求 `pi` 命令已安装；单独安装 cadence 时需要 `pi` 命令可用。
 
 ## 安装与更新
 
@@ -35,6 +31,8 @@ npx abelworkflow@latest
 无 TTY 环境必须显式运行 `npx abelworkflow install`。安装器将工作流部署到 `~/.agents`，再为 Claude、Codex 与 Pi 建立链接。已有目标与托管内容冲突时，安装会失败并保留原内容；确认目标后再处理冲突。
 
 ### 源码安装
+
+源码开发与验证需要 Node.js 22.19 或更高版本，以满足锁定的 Pi SDK 要求。
 
 源码目录与部署目录必须分离，不能相同或互相嵌套。不要把源码仓库直接克隆到 `~/.agents`。
 
@@ -68,12 +66,14 @@ python -m pip install -r skills/grok-search/requirements.txt
 
 ## 配置行为
 
+本安装器不再分发全局 `AGENTS.md` / `CLAUDE.md` 或工作流命令。旧安装中未修改的托管文件与链接按安装记录清理；用户自建或修改过的文件保留并按既有冲突规则处理。仓库根 `AGENTS.md` 仅约束本项目开发，不参与分发。
+
 - Claude API 配置会合并个人默认模板（`$schema`、`attribution`、`hooks`、`alwaysThinkingEnabled`、`language` 与全局权限白名单），删除已弃用的 `includeCoAuthoredBy`；白名单使用当前任务工具 `TaskCreate`、`TaskGet`、`TaskUpdate`、`TaskList`，缺失项补入默认模板但保留已有权限数组。
 - Claude API 使用 `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` 统一关闭非必要流量并保留 `API_TIMEOUT_MS`，清理重叠的 `DISABLE_TELEMETRY` 与 `DISABLE_ERROR_REPORTING`。
 - Claude API 管理 `ANTHROPIC_BASE_URL`、`ANTHROPIC_API_KEY`，并将所选模型同步到 `ANTHROPIC_MODEL`、Opus/Sonnet/Haiku 默认模型与 `CLAUDE_CODE_SUBAGENT_MODEL`；冲突的 `ANTHROPIC_AUTH_TOKEN` 会被删除，其他用户配置保持不变。
 - Codex 配置以 Codex 最新稳定版为基线，不保留旧版本兼容配置；配置会合并个人默认模板，使用 `approval_policy = "never"` 与 `sandbox_mode = "danger-full-access"` 赋予 Agent 完全权限，同时管理 AbelWorkflow Provider 路由、`OPENAI_API_KEY` 与 `auth_mode`，清理冲突的 `preferred_auth_method`、`temp_env_key` 及目标 Provider 旧路由字段。写入 API Key 时重建 `auth.json` 为纯 API Key 状态并删除旧登录认证；清空 API Key 时只移除 API Key 字段和模式标记，已删除的登录凭据不会自动恢复。
 - Pi 配置更新 `abelworkflow` Provider、对应凭据及全局 `defaultProvider`、`defaultModel`，保留其他 Provider 与无关设置。
-- 所有 Provider 在配置结构或路径无法安全合并时直接失败。
+- Provider 在配置根对象、要求为对象的配置节或路径无法安全合并时直接失败。Claude 的 `permissions.allow`、`permissions.deny` 缺失或不是数组时，分别使用默认工具白名单和空拒绝列表；已有数组保持不变。
 - Skill 密钥写入 `~/.agents/skills/<skill>/.env`，属于用户私密配置。
 - `.skill-lock.json` 完全属于用户：安装器不读取、不修改、不备份、不删除，也不会将其放入发布包。
 - 自定义 CA 应通过标准证书环境变量显式配置，不关闭 TLS 校验。
@@ -90,10 +90,13 @@ Codex 根据 Provider Base URL 推导 WebSocket 地址。例如，`https://relay
 
 | 托管内容 | Claude Code | Codex | Pi |
 | --- | --- | --- | --- |
-| 工作流 AGENTS 模板 | `~/.claude/CLAUDE.md` | `~/.codex/AGENTS.md` | `~/.pi/agent/AGENTS.md` |
-| `skills/<skill>/` | `~/.claude/skills/<skill>/` | `~/.codex/skills/<skill>/` | `~/.pi/agent/skills/<skill>/` |
-| `abel-*.md` 命令 | `~/.claude/commands/` | `~/.codex/prompts/` | `~/.pi/agent/prompts/` |
+| `skills/<skill>/`（不含 `abel-*`） | `~/.claude/skills/<skill>/` | `~/.codex/skills/<skill>/` | `~/.pi/agent/skills/<skill>/`（不含 grok-search、context7） |
+| cadence | — | — | 通过 `pi install npm:@abelxiaoxing/cadence` 安装 |
 | `extensions/*` | — | — | `~/.agents/extensions/` → `~/.pi/agent/extensions/` |
+
+## 开发验证
+
+`npm run check` 执行全部测试及类型检查。`npm run typecheck:pi` 独立检查 `extensions/**/*.ts`，依据锁定的 Pi SDK `0.85.1` 验证接口；Node 测试还会使用真实 SDK 在临时目录加载扩展并检查事件注册，不访问个人配置或请求模型。SDK 和 TypeScript 仅为开发依赖。
 
 ## 自签名 HTTPS 中转
 

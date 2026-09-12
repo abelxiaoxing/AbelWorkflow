@@ -60,8 +60,7 @@ test("install preserves an unknown self-referential managed command symlink", {
       encoding: "utf8"
     });
 
-    assert.equal(result.status, 1, result.stderr || result.stdout);
-    assert.match(result.stderr || result.stdout, /冲突/u);
+    assert.equal(result.status, 0, result.stderr || result.stdout);
     assert.ok(lstatSync(commandPath).isSymbolicLink());
   } finally {
     rmSync(homeDir, { recursive: true, force: true });
@@ -74,7 +73,7 @@ test("CLI install rejects overlapping source and deployment roots before mutatio
   try {
     copyPackageIntoDeployment(agentsDir);
     const agentsBefore = readFileSync(join(agentsDir, "AGENTS.md"), "utf8");
-    const designBefore = readFileSync(join(agentsDir, "lib", "templates", "workflow", "commands", "abel-design.md"), "utf8");
+    const templateBefore = readFileSync(join(agentsDir, "lib", "templates", "gitignore.template"), "utf8");
     const result = spawnSync(process.execPath, ["bin/abelworkflow.mjs", "install", "--force"], {
       cwd: agentsDir,
       env: {
@@ -91,7 +90,7 @@ test("CLI install rejects overlapping source and deployment roots before mutatio
     assert.match(result.stderr || result.stdout, /部署目录 agentsDir/u);
     assert.match(result.stderr || result.stdout, /--force/u);
     assert.equal(readFileSync(join(agentsDir, "AGENTS.md"), "utf8"), agentsBefore);
-    assert.equal(readFileSync(join(agentsDir, "lib", "templates", "workflow", "commands", "abel-design.md"), "utf8"), designBefore);
+    assert.equal(readFileSync(join(agentsDir, "lib", "templates", "gitignore.template"), "utf8"), templateBefore);
     assert.equal(existsSync(join(homeDir, ".codex", "AGENTS.md")), false);
   } finally {
     rmSync(homeDir, { recursive: true, force: true });

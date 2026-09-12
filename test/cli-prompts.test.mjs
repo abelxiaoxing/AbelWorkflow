@@ -66,6 +66,7 @@ test("CLI tool submenus offer API configuration before install/update", () => {
   assert.deepEqual(buildCliToolMenuDescriptors("pi"), [
     { value: "pi-api", label: "配置 Pi API" },
     { value: "pi-install", label: "安装/更新 Pi" },
+    { value: "pi-cadence", label: "安装/更新 cadence" },
     { value: "back", label: "返回上一级" }
   ]);
   assert.deepEqual(buildCliToolMenuDescriptors("codex"), [
