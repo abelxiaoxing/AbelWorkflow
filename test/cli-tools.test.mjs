@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   buildCliToolInstallCommand,
+  detectPackageManager,
   getNpmInstallHelp,
   installCadence,
   installCliTool,
@@ -9,26 +10,40 @@ import {
 } from "../lib/tools/cli-installer.mjs";
 
 test("Pi CLI installation reports success or failure without installing extensions", async () => {
+  const scenarios = [
+    {
+      name: "bun preferred when present",
+      present: (command) => command === "bun" || command === "npm",
+      expected: ["bun", ["add", "-g", "--ignore-scripts", "@earendil-works/pi-coding-agent"]]
+    },
+    {
+      name: "npm fallback when bun is absent",
+      present: (command) => command === "npm",
+      expected: ["npm", ["install", "-g", "--ignore-scripts", "@earendil-works/pi-coding-agent", "--force"]]
+    }
+  ];
   for (const failure of [false, true]) {
-    const calls = [];
-    const operation = installCliTool("pi", {}, {
-      commandExists: (command) => command === "npm",
-      spinner: () => ({ start() {}, stop() {}, cancel() {} }),
-      runCommand: async (command, args) => {
-        calls.push([command, args]);
-        if (failure) throw new Error("installation failed");
-      }
-    });
-    if (failure) await assert.rejects(operation, /installation failed/u);
-    else assert.equal(await operation, true);
-    assert.deepEqual(calls, [["npm", ["install", "-g", "--ignore-scripts", "@earendil-works/pi-coding-agent", "--force"]]]);
+    for (const { present, expected } of scenarios) {
+      const calls = [];
+      const operation = installCliTool("pi", {}, {
+        commandExists: (command) => present(command),
+        spinner: () => ({ start() {}, stop() {}, cancel() {} }),
+        runCommand: async (command, args) => {
+          calls.push([command, args]);
+          if (failure) throw new Error("installation failed");
+        }
+      });
+      if (failure) await assert.rejects(operation, /installation failed/u);
+      else assert.equal(await operation, true);
+      assert.deepEqual(calls, [expected]);
+    }
   }
 });
 
 test("skipping CLI installation returns false without running commands", async () => {
-  for (const npmPresent of [false, true]) {
+  for (const commandsPresent of [false, true]) {
     assert.equal(await installCliTool("pi", { confirmOrCancel: async () => false }, {
-      commandExists: () => npmPresent,
+      commandExists: () => commandsPresent,
       runCommand: async () => assert.fail("installation was skipped")
     }), false);
   }
@@ -51,7 +66,15 @@ test("getRunCommandSpawnOptions preserves platform contracts", () => {
   }
 });
 
-test("buildCliToolInstallCommand always uses npm global install syntax", () => {
+test("detectPackageManager prefers bun, falls back to npm", () => {
+  const present = (names) => (command) => names.includes(command);
+  assert.equal(detectPackageManager(present(["bun", "npm"])), "bun");
+  assert.equal(detectPackageManager(present(["npm"])), "npm");
+  assert.equal(detectPackageManager(present(["bun"])), "bun");
+  assert.equal(detectPackageManager(present([])), null);
+});
+
+test("buildCliToolInstallCommand emits npm or bun global install syntax", () => {
   assert.deepEqual(buildCliToolInstallCommand({
     packageName: "@anthropic-ai/claude-code"
   }), {
@@ -64,6 +87,21 @@ test("buildCliToolInstallCommand always uses npm global install syntax", () => {
   }), {
     command: "npm",
     args: ["install", "-g", "--ignore-scripts", "@earendil-works/pi-coding-agent", "--force"]
+  });
+  assert.deepEqual(buildCliToolInstallCommand({
+    packageManager: "bun",
+    packageName: "@anthropic-ai/claude-code"
+  }), {
+    command: "bun",
+    args: ["add", "-g", "@anthropic-ai/claude-code"]
+  });
+  assert.deepEqual(buildCliToolInstallCommand({
+    packageManager: "bun",
+    packageName: "@earendil-works/pi-coding-agent",
+    skipScripts: true
+  }), {
+    command: "bun",
+    args: ["add", "-g", "--ignore-scripts", "@earendil-works/pi-coding-agent"]
   });
 });
 
