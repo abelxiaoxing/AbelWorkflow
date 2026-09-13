@@ -24,10 +24,10 @@ test("install report presenter lists conflicts and non-conflict preserved paths 
     created: ["created.md"],
     updated: ["updated.md"],
     unchanged: ["unchanged.md"],
-    preserved: ["AGENTS.md", "/home/test/.codex/prompts/abel-init.md", "profiles/session"],
-    conflicts: ["AGENTS.md", "/home/test/.codex/prompts/abel-init.md"],
+    preserved: ["AGENTS.md", "/home/test/.pi/agent/prompts/abel-init.md", "profiles/session"],
+    conflicts: ["AGENTS.md", "/home/test/.pi/agent/prompts/abel-init.md"],
     removed: ["removed.md"],
-    linked: ["/home/test/.claude/commands/abel-init.md"]
+    linked: ["/home/test/.pi/agent/extensions/gpt-responses-compat.ts"]
   }, output);
 
   assert.equal(
@@ -39,7 +39,7 @@ test("install report presenter lists conflicts and non-conflict preserved paths 
   assert.equal(messages[2], "已跳过 1 个未变化文件：\n- unchanged.md");
   assert.match(warnings[0], /检测到 2 个冲突/u);
   assert.match(warnings[0], /AGENTS\.md/u);
-  assert.match(warnings[0], /\/home\/test\/\.codex\/prompts\/abel-init\.md/u);
+  assert.match(warnings[0], /\/home\/test\/\.pi\/agent\/prompts\/abel-init\.md/u);
   assert.match(warnings[0], /在原安装命令中加入 `--force`/u);
   assert.doesNotMatch(warnings[0], /abelworkflow install --force/u);
   assert.equal(
@@ -49,7 +49,7 @@ test("install report presenter lists conflicts and non-conflict preserved paths 
 
   const details = `${warnings[0]}\n${messages[3]}`;
   assert.equal(details.split("AGENTS.md").length - 1, 1);
-  assert.equal(details.split("/home/test/.codex/prompts/abel-init.md").length - 1, 1);
+  assert.equal(details.split("/home/test/.pi/agent/prompts/abel-init.md").length - 1, 1);
   assert.equal(details.split("profiles/session").length - 1, 1);
 });
 
@@ -57,7 +57,7 @@ test("every install report boundary rejects conflicts", () => {
   assert.doesNotThrow(() => assertNoInstallConflicts({ conflicts: [] }));
   assert.throws(
     () => assertNoInstallConflicts({ conflicts: ["skills/grok-search/SKILL.md"] }),
-    /安装存在冲突/u
+    /托管资源安装存在冲突/u
   );
 });
 

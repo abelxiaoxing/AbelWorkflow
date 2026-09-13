@@ -6,18 +6,11 @@ import test from "node:test";
 
 import {
   buildInstallMetadata,
-  finalizeProviderInstallMetadata,
-  getPreviousManagedCodexAgentFiles,
   readInstallMetadata,
   writeInstallMetadata
 } from "../lib/installer/state.mjs";
 
-const agentHashes = {
-  "reviewer.toml": "b".repeat(64),
-  "worker.toml": "a".repeat(64)
-};
-
-test("Codex agent ownership roundtrips through install metadata", async () => {
+test("install metadata roundtrips managed files and linked targets", async () => {
   const root = await mkdtemp(join(tmpdir(), "abelworkflow-installer-state-"));
   const paths = {
     agentsDir: root,
@@ -26,48 +19,40 @@ test("Codex agent ownership roundtrips through install metadata", async () => {
   try {
     const metadata = buildInstallMetadata({
       packageVersion: "1.0.0",
-      managedCodexAgentFiles: agentHashes
+      workflowInstalled: true,
+      managedFiles: { "README.md": "c".repeat(64) },
+      linkedTargets: {
+        "/target": { sourcePath: "/source", kind: "file", mode: "symlink" }
+      }
     });
     await writeInstallMetadata(paths, metadata);
-
-    assert.deepEqual((await readInstallMetadata(paths)).managedCodexAgentFiles, {
-      "reviewer.toml": "b".repeat(64),
-      "worker.toml": "a".repeat(64)
-    });
+    assert.deepEqual(await readInstallMetadata(paths), metadata);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
 });
 
-test("schema v2 metadata rebuild preserves exact Codex agent ownership when deployment is skipped", () => {
+test("schema v2 metadata rebuild preserves Codex agent ownership when deployment is skipped", () => {
   const previousMetadata = {
     schemaVersion: 2,
+    workflowInstalled: true,
+    managedFiles: { "README.md": "c".repeat(64) },
     managedCodexAgentFiles: {
-      ...agentHashes,
-      "../outside.toml": "c".repeat(64),
-      "invalid.toml": "not-a-hash"
+      "worker.toml": "a".repeat(64)
+    },
+    linkedTargets: {
+      "/target": { sourcePath: "/source", kind: "file", mode: "symlink" }
     }
   };
 
-  assert.deepEqual(getPreviousManagedCodexAgentFiles(previousMetadata), agentHashes);
-  const rebuilt = buildInstallMetadata({ previousMetadata, packageVersion: "1.0.1" });
-  assert.deepEqual(rebuilt.managedCodexAgentFiles, agentHashes);
-});
-
-test("provider metadata finalization starts clean for empty metadata", () => {
-  const finalized = finalizeProviderInstallMetadata({
-    previousMetadata: {},
-    packageVersion: "1.0.0",
-    overrides: {
-      managedCodexAgentFiles: {}
-    }
-  });
-
-  assert.deepEqual(finalized, {
+  assert.deepEqual(buildInstallMetadata({ previousMetadata, packageVersion: "1.0.1" }), {
     schemaVersion: 2,
-    packageVersion: "1.0.0",
+    packageVersion: "1.0.1",
+    workflowInstalled: true,
     managedFiles: {},
-    managedCodexAgentFiles: {},
+    managedCodexAgentFiles: {
+      "worker.toml": "a".repeat(64)
+    },
     linkedTargets: {}
   });
 });
@@ -147,32 +132,4 @@ test("install metadata rejects symlink and non-file targets", async () => {
   } finally {
     await rm(root, { recursive: true, force: true });
   }
-});
-
-test("provider metadata finalization preserves current schema v2 fields", () => {
-  const previousMetadata = {
-    schemaVersion: 2,
-    packageVersion: "1.0.0",
-    workflowInstalled: true,
-    managedFiles: { "AGENTS.md": "c".repeat(64) },
-    managedCodexAgentFiles: agentHashes,
-    linkedTargets: {
-      "/target": { sourcePath: "/source", kind: "file", mode: "symlink" }
-    }
-  };
-
-  assert.deepEqual(finalizeProviderInstallMetadata({
-    previousMetadata,
-    packageVersion: "2.0.0",
-    overrides: {
-      managedCodexAgentFiles: agentHashes
-    }
-  }), {
-    schemaVersion: 2,
-    packageVersion: "1.0.0",
-    workflowInstalled: true,
-    managedFiles: { "AGENTS.md": "c".repeat(64) },
-    managedCodexAgentFiles: agentHashes,
-    linkedTargets: previousMetadata.linkedTargets
-  });
 });

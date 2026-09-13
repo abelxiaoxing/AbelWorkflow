@@ -16,7 +16,7 @@ test("README documents cadence ownership and automatic installation", () => {
   const readme = read("README.md");
   assert.match(readme, /pi install npm:@abelxiaoxing\/cadence/u);
   assert.match(readme, /不再安装这些命令或 skills/u);
-  assert.match(readme, /Claude\/Codex.*继续保留/u);
+  assert.match(readme, /不再为 Codex \/ Claude Code 建立工作流链接/u);
 });
 
 test("README documents current source and deployment safety contracts", () => {
@@ -24,30 +24,23 @@ test("README documents current source and deployment safety contracts", () => {
 
   assert.match(readme, /Node\.js\s*22|Node\.js.*>=?\s*22/iu);
   assert.match(readme, /~\/src\/AbelWorkflow/u);
-  assert.match(readme, /npm ci --prefix skills\/dev-browser/u);
-  assert.match(readme, /npm run build --prefix skills\/dev-browser/u);
   assert.match(readme, /pip install -r skills\/grok-search\/requirements\.txt/u);
   assert.match(readme, /install --agents-dir ~\/\.agents/u);
-  assert.match(readme, /Claude API.*默认模板.*保留已有权限数组/su);
+  assert.match(readme, /配置某个 skill 时才会安装对应 skill/u);
   assert.match(readme, /其他 Provider.*保留|保留其他 Provider/su);
   assert.doesNotMatch(readme, /用户 token.*保持不变/su);
   assert.match(readme, /运行时.*只读|只读.*运行时/su);
   assert.match(readme, /显式.*配置.*\.env|\.env.*显式.*配置/su);
   assert.doesNotMatch(readme, /源码安装会在同步前构建/u);
+  assert.doesNotMatch(readme, /dev-browser/u);
+  assert.doesNotMatch(readme, /git-commit/u);
+  assert.doesNotMatch(readme, /skills\/time|time_cli/u);
   assert.match(readme, /冲突.*失败/su);
-  const browserInstall = readme.indexOf("npm ci --prefix skills/dev-browser");
-  const browserBuild = readme.indexOf("npm run build --prefix skills/dev-browser");
-  const workflowInstall = readme.indexOf("node bin/abelworkflow.mjs install --agents-dir ~/.agents");
-  assert.ok(browserInstall >= 0 && browserInstall < browserBuild);
-  assert.ok(browserBuild < workflowInstall);
-  assert.match(readme, /npm ci --omit=dev --prefix ~\/\.agents\/skills\/dev-browser/u);
 });
 
-test("README states precise Provider ownership and optional Time runtime requirements", () => {
+test("README states precise Provider ownership", () => {
   const readme = read("README.md");
 
-  assert.match(readme, /Python\s*3\.9\+.*Time|Time.*Python\s*3\.9\+/su);
-  assert.match(readme, /Windows.*tzdata|tzdata.*Windows/su);
   assert.match(readme, /Claude.*`ANTHROPIC_MODEL`/su);
   assert.match(readme, /Claude.*`CLAUDE_CODE_SUBAGENT_MODEL`/su);
   assert.match(readme, /Claude.*`attribution`.*`includeCoAuthoredBy`.*(?:删除|清理|弃用)/su);
@@ -64,21 +57,6 @@ test("README states precise Provider ownership and optional Time runtime require
   assert.match(readme, /能力声明.*(?:不会|不做).*探测/su);
   assert.match(readme, /Pi.*`defaultProvider`.*`defaultModel`/su);
   assert.doesNotMatch(readme, /不注入全局权限或模型默认值/u);
-});
-
-test("dev-browser docs keep temporary artifacts outside the installed skill", () => {
-  const skill = read("skills/dev-browser/SKILL.md");
-
-  assert.doesNotMatch(skill, /`tmp\//u);
-  assert.doesNotMatch(skill, /node tmp\//u);
-  assert.match(skill, /installed `dev-browser` skill directory as read-only/u);
-  assert.match(skill, /OS temporary directory or task workspace/u);
-  assert.match(skill, /delete files you created when the task ends/u);
-  assert.match(skill, /import \{ tmpdir \} from "node:os";/u);
-  assert.match(skill, /import \{ join \} from "node:path";/u);
-  assert.match(skill, /pathToFileURL/u);
-  assert.match(skill, /process\.argv\[2\]/u);
-  assert.match(skill, /join\(tmpdir\(\), "dev-browser-screenshot\.png"\)/u);
 });
 
 test("repository instructions carry the development context", () => {

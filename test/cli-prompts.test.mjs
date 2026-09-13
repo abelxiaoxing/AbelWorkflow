@@ -16,8 +16,6 @@ import {
 } from "../lib/cli/prompts.mjs";
 
 const expectedMenuDescriptors = [
-  { value: "full-init", label: "完整初始化", hint: "同步 + 安装 + 配置", group: "main" },
-  { value: "install", label: "仅同步工作流", group: "main" },
   { value: "grok-search", label: "配置 grok-search", hint: "技能", group: "skill" },
   { value: "context7", label: "配置 context7-auto-research", hint: "技能", group: "skill" },
   { value: "pi-cli", label: "配置/安装 Pi", hint: "CLI", group: "cli" },
@@ -28,7 +26,7 @@ const expectedMenuDescriptors = [
 
 test("interactive menu descriptors keep order, uniqueness, default membership, and display closure", () => {
   assert.deepEqual(interactiveMenuDescriptors, expectedMenuDescriptors);
-  assert.equal(interactiveMenuDefaultValue, "full-init");
+  assert.equal(interactiveMenuDefaultValue, "pi-cli");
 
   const values = interactiveMenuDescriptors.map((descriptor) => descriptor.value);
   const labels = interactiveMenuDescriptors.map((descriptor) => descriptor.label);
@@ -49,7 +47,7 @@ test("interactive menu descriptors keep order, uniqueness, default membership, a
   assert.deepEqual(displayChoices, expectedMenuDescriptors);
 });
 
-test("interactive menu CLI group exposes only aggregate entries in required order", () => {
+test("interactive menu CLI group exposes Pi, Codex, and Claude entries in required order", () => {
   assert.deepEqual(
     interactiveMenuDescriptors
       .filter((descriptor) => descriptor.group === "cli")
@@ -130,12 +128,9 @@ test("CancelledError has correct properties", () => {
 
 test("interactive menu descriptors are grouped in correct order", () => {
   const groups = interactiveMenuDescriptors.map((d) => d.group);
-  // main items come first, exit comes last
-  const firstNonMain = groups.findIndex((g) => g !== "main");
-  assert.ok(firstNonMain > 0, "main items should be first");
+  assert.equal(groups[0], "skill");
   assert.equal(groups[groups.length - 1], "exit");
-  // all items between main and exit should be skill or cli
-  const middle = groups.slice(firstNonMain, -1);
+  const middle = groups.slice(0, -1);
   for (const g of middle) {
     assert.ok(g === "skill" || g === "cli", `unexpected group in middle: ${g}`);
   }
@@ -181,7 +176,7 @@ test("password prompts preserve configured secrets without exposing them as opti
   });
 });
 
-test("provider text prompts use editable initial values and password prompts use the safe wrapper", () => {
+test("provider text prompts keep existing values editable and password prompts use the safe wrapper", () => {
   for (const relativePath of [
     "lib/providers/claude.mjs",
     "lib/providers/codex.mjs",
@@ -189,9 +184,15 @@ test("provider text prompts use editable initial values and password prompts use
     "lib/providers/skills.mjs"
   ]) {
     const source = readFileSync(new URL(`../${relativePath}`, import.meta.url), "utf8");
-    const textPrompts = [...source.matchAll(/\b(?:p\.)?text\(\{([\s\S]*?)\n\s+\}\);/gu)];
+    const textPrompts = [...source.matchAll(/\b(?:p\.)?text\((?:promptBaseUrlOptions\()?\{([\s\S]*?)\n\s+\}\);?/gu)];
+    const urlPrompts = [...source.matchAll(/\b(?:baseUrlPrompt|grokApiUrlPrompt|tavilyApiUrlPrompt)\s*=\s*\{([\s\S]*?)\n\s+\};/gu)];
 
-    assert.ok(textPrompts.length > 0, `${relativePath} must contain text prompts`);
+    assert.ok(textPrompts.length + urlPrompts.length > 0, `${relativePath} must contain text prompts`);
+    for (const [, options] of urlPrompts) {
+      assert.match(options, /\bplaceholder:/u, `${relativePath} Base URL prompt must hint with a placeholder`);
+      assert.doesNotMatch(options, /\binitialValue:/u, `${relativePath} Base URL prompt must not prefill a default`);
+      assert.doesNotMatch(options, /\bdefaultValue:/u, `${relativePath} Base URL prompt must not inline a fallback-only value`);
+    }
     for (const [, options] of textPrompts) {
       assert.match(options, /\binitialValue:/u, `${relativePath} text prompt must prefill its value`);
       assert.doesNotMatch(options, /\bdefaultValue:/u, `${relativePath} text prompt must not use a fallback-only value`);

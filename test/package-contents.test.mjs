@@ -50,20 +50,16 @@ test("package configuration has one runtime-only publication boundary", () => {
     "bin",
     "extensions",
     "lib",
-    "README.md",
-    "skills/dev-browser/dist",
-    "skills/dev-browser/package-lock.json",
-    "skills/dev-browser/package.json"
+    "README.md"
   ]) {
     assert.equal(packageJson.files.includes(path), true, `missing package allowlist entry: ${path}`);
   }
   assert.equal(packageJson.files.includes("skills"), false);
-  assert.equal(packageJson.scripts.test, "npm run build && npm run test:node");
+  assert.equal(packageJson.scripts.test, "npm run test:node");
   assert.equal(packageJson.scripts["test:python"], "python -B -m unittest discover -s test");
-  assert.equal(packageJson.scripts.prepack, "npm run build");
   assert.equal(
     packageJson.scripts["check:package"],
-    "npm run build && node --test test/package-contents.test.mjs"
+    "node --test test/package-contents.test.mjs"
   );
   assert.equal(existsSync(join(repoRoot, ".npmignore")), false);
   assert.equal(existsSync(join(repoRoot, "skills", ".npmignore")), false);
@@ -80,10 +76,6 @@ test("npm pack contains required runtime files and excludes development or user 
     "lib/templates/codex/config-base.toml",
     "lib/templates/gitignore.template",
     "skills/context7-auto-research/context7-api.cjs",
-    "skills/dev-browser/dist/scripts/start.js",
-    "skills/dev-browser/dist/src/client.js",
-    "skills/dev-browser/package-lock.json",
-    "skills/dev-browser/package.json",
     "skills/grok-search/SKILL.md"
   ];
 
@@ -108,8 +100,9 @@ test("npm pack contains required runtime files and excludes development or user 
     path.endsWith("/.env") ||
     path.endsWith("/bun.lock") ||
     path.endsWith(".map") ||
-    path.startsWith("skills/dev-browser/src/") ||
-    path.startsWith("skills/dev-browser/scripts/") ||
+    path.startsWith("skills/dev-browser/") ||
+    path.startsWith("skills/git-commit/") ||
+    path.startsWith("skills/time/") ||
     path.endsWith(".test.ts") ||
     path.endsWith("vitest.config.ts") ||
     path.endsWith("tsconfig.json")

@@ -1,6 +1,6 @@
 # AbelWorkflow
 
-AbelWorkflow 为 Codex、Claude Code 和 Pi 部署 Skills、Agent 配置与 Pi Extensions。
+AbelWorkflow 为 Claude Code、Codex 和 Pi 配置 CLI 与 API，并为 Pi 部署独立 Skills 与 Extensions。Abel 工作流由 cadence 接管，不再安装到 Codex 或 Claude Code。
 
 ## 环境要求
 
@@ -10,13 +10,13 @@ AbelWorkflow 为 Codex、Claude Code 和 Pi 部署 Skills、Agent 配置与 Pi E
 
 ## Cadence 工作流
 
-`abel-*` 工作流已迁移到 Pi 扩展 cadence，本安装器不再安装这些命令或 skills。安装/更新 Pi CLI 成功后会自动执行，也可在 Pi 菜单选择“安装/更新 cadence”单独安装或重试：
+`abel-*` 工作流已迁移到 Pi 扩展 cadence，本安装器不再安装这些命令或 skills，也不再为 Codex / Claude Code 建立工作流链接。安装/更新 Pi CLI 成功后会自动执行，也可在菜单选择“安装/更新 cadence”单独安装或重试：
 
 ```bash
 pi install npm:@abelxiaoxing/cadence
 ```
 
-cadence 自带 grok-search、context7 等配置；本安装器不再向 Pi 链接这两个独立 skills。Claude/Codex 的独立 skills 安装与密钥配置继续保留。自动安装 cadence 失败时会提示重试方式，完整初始化继续后续操作，并在最终摘要标明 cadence 未完成。
+cadence 自带 grok-search、context7 等配置；本安装器不再向 Pi 链接这两个独立 skills。Claude/Codex 的 CLI 安装与 API 配置继续保留，但不安装 `abel-*` 工作流。自动安装 cadence 失败时会提示重试方式，其余配置仍可继续。
 
 配置 Pi API 只部署仓库自带扩展并保存本地配置，不调用 cadence 安装，不要求 `pi` 命令已安装；单独安装 cadence 时需要 `pi` 命令可用。
 
@@ -28,7 +28,7 @@ npx abelworkflow install
 npx abelworkflow@latest
 ```
 
-无 TTY 环境必须显式运行 `npx abelworkflow install`。安装器将工作流部署到 `~/.agents`，再为 Claude、Codex 与 Pi 建立链接。已有目标与托管内容冲突时，安装会失败并保留原内容；确认目标后再处理冲突。
+无 TTY 环境必须显式运行 `npx abelworkflow install`。该命令只刷新已选择的 skills、extensions 和 Pi 链接，不会安装尚未配置的 skill。已有目标与托管内容冲突时，安装会失败并保留原内容；确认目标后再处理冲突。
 
 ### 源码安装
 
@@ -40,8 +40,6 @@ npx abelworkflow@latest
 git clone https://github.com/abelxiaoxing/AbelWorkflow ~/src/AbelWorkflow
 cd ~/src/AbelWorkflow
 npm ci
-npm ci --prefix skills/dev-browser
-npm run build --prefix skills/dev-browser
 node bin/abelworkflow.mjs install --agents-dir ~/.agents
 ```
 
@@ -53,16 +51,15 @@ node .\bin\abelworkflow.mjs install --agents-dir "$HOME\.agents"
 
 ### 可选 Skill 依赖
 
-源码安装需按上方命令在同步前构建 dev-browser。同步后如需使用 dev-browser，还需在部署目录中显式安装运行依赖；Time 独立 CLI 需要 Python 3.9+，Windows 还需 `tzdata` 提供 IANA 时区；Grok 依赖安装到用户自行选择的 Python 环境。普通运行不会自动安装依赖或浏览器：
+Grok 依赖安装到用户自行选择的 Python 环境。普通运行不会自动安装依赖：
 
 ```bash
-npm ci --omit=dev --prefix ~/.agents/skills/dev-browser
-node ~/.agents/skills/dev-browser/node_modules/playwright/cli.js install chromium
-python -m pip install tzdata
 python -m pip install -r skills/grok-search/requirements.txt
 ```
 
-部署后的 Skill 目录在普通运行时按只读处理。显式 Skill 密钥配置会写入部署目录的 `.env`；临时文件、浏览器 profile、虚拟环境和其他运行状态应放在操作系统临时目录或用户数据目录。
+部署后的 Skill 目录在普通运行时按只读处理。显式 Skill 密钥配置会写入部署目录的 `.env`；临时文件、虚拟环境和其他运行状态应放在操作系统临时目录或用户数据目录。
+
+菜单里配置某个 skill 时才会安装对应 skill。grok-search 与 context7 只写入 `~/.agents`，不链到 Pi。
 
 ## 配置行为
 
@@ -90,13 +87,14 @@ Codex 根据 Provider Base URL 推导 WebSocket 地址。例如，`https://relay
 
 | 托管内容 | Claude Code | Codex | Pi |
 | --- | --- | --- | --- |
-| `skills/<skill>/`（不含 `abel-*`） | `~/.claude/skills/<skill>/` | `~/.codex/skills/<skill>/` | `~/.pi/agent/skills/<skill>/`（不含 grok-search、context7） |
+| `abel-*` 工作流 | — | — | cadence |
+| 独立 skills / 密钥配置 | 菜单中配置 CLI 与 API | 菜单中配置 CLI 与 API | 配置 skill 后写入 `~/.agents`；grok-search / context7 不链到 Pi |
 | cadence | — | — | 通过 `pi install npm:@abelxiaoxing/cadence` 安装 |
 | `extensions/*` | — | — | `~/.agents/extensions/` → `~/.pi/agent/extensions/` |
 
 ## 开发验证
 
-`npm run check` 执行全部测试及类型检查。`npm run typecheck:pi` 独立检查 `extensions/**/*.ts`，依据锁定的 Pi SDK `0.85.1` 验证接口；Node 测试还会使用真实 SDK 在临时目录加载扩展并检查事件注册，不访问个人配置或请求模型。SDK 和 TypeScript 仅为开发依赖。
+`npm run check` 执行全部测试及类型检查。`npm run typecheck` 独立检查 `extensions/**/*.ts`，依据锁定的 Pi SDK `0.85.1` 验证接口；Node 测试还会使用真实 SDK 在临时目录加载扩展并检查事件注册，不访问个人配置或请求模型。SDK 和 TypeScript 仅为开发依赖。
 
 ## 自签名 HTTPS 中转
 

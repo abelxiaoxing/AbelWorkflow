@@ -1,21 +1,18 @@
 {
   "name": "abelworkflow",
   "version": "1.2.4",
-  "description": "Install AbelWorkflow into ~/.agents and create Claude, Codex, and Pi links.",
+  "description": "Install AbelWorkflow into ~/.agents and configure Claude, Codex, and Pi.",
   "type": "module",
   "scripts": {
-    "test": "npm run build && npm run test:node",
+    "test": "npm run test:node",
     "test:node": "node --test test/*.test.mjs",
     "test:python": "python -B -m unittest discover -s test",
-    "test:dev-browser": "npm test --prefix skills/dev-browser",
     "test:contracts": "node --test test/runtime-doc-contracts.test.mjs test/cli-args.test.mjs",
-    "typecheck": "npm run typecheck --prefix skills/dev-browser && npm run typecheck:pi",
+    "typecheck": "npm run typecheck:pi",
     "typecheck:pi": "tsc -p tsconfig.pi.json",
-    "build": "npm run build --prefix skills/dev-browser",
-    "prepack": "npm run build",
     "check:docs": "node --test test/docs-contracts.test.mjs test/runtime-doc-contracts.test.mjs",
-    "check:package": "npm run build && node --test test/package-contents.test.mjs",
-    "check": "npm run build && npm run test:node && npm run test:python && npm run test:dev-browser && npm run typecheck"
+    "check:package": "node --test test/package-contents.test.mjs",
+    "check": "npm run test:node && npm run test:python && npm run typecheck"
   },
   "bin": {
     "abelworkflow": "bin/abelworkflow.mjs"
@@ -28,20 +25,12 @@
     "skills/context7-auto-research/.env.example",
     "skills/context7-auto-research/SKILL.md",
     "skills/context7-auto-research/context7-api.cjs",
-    "skills/dev-browser/SKILL.md",
-    "skills/dev-browser/dist",
-    "skills/dev-browser/package-lock.json",
-    "skills/dev-browser/package.json",
-    "skills/dev-browser/references",
-    "skills/git-commit/SKILL.md",
     "skills/grok-search/.env.example",
     "skills/grok-search/SKILL.md",
     "skills/grok-search/defaults.json",
     "skills/grok-search/requirements.txt",
     "skills/grok-search/scripts/_dotenv.py",
-    "skills/grok-search/scripts/groksearch_cli.py",
-    "skills/time/SKILL.md",
-    "skills/time/scripts/time_cli.py"
+    "skills/grok-search/scripts/groksearch_cli.py"
   ],
   "engines": {
     "node": ">=22"

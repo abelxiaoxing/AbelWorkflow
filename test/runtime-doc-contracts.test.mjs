@@ -49,10 +49,7 @@ test("document files do not reference removed runtime-contract placeholders", ()
 
 test("skill runtime sources never install dependencies implicitly", () => {
   const runtimeSources = [
-    "skills/grok-search/scripts/groksearch_cli.py",
-    "skills/dev-browser/scripts/start.ts",
-    "skills/dev-browser/src/startup.ts",
-    "skills/dev-browser/src/runtime.ts"
+    "skills/grok-search/scripts/groksearch_cli.py"
   ];
 
   for (const relativePath of runtimeSources) {

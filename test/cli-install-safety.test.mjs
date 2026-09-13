@@ -91,7 +91,7 @@ test("CLI install rejects overlapping source and deployment roots before mutatio
     assert.match(result.stderr || result.stdout, /--force/u);
     assert.equal(readFileSync(join(agentsDir, "AGENTS.md"), "utf8"), agentsBefore);
     assert.equal(readFileSync(join(agentsDir, "lib", "templates", "gitignore.template"), "utf8"), templateBefore);
-    assert.equal(existsSync(join(homeDir, ".codex", "AGENTS.md")), false);
+    assert.equal(existsSync(join(homeDir, ".pi", "agent", "AGENTS.md")), false);
   } finally {
     rmSync(homeDir, { recursive: true, force: true });
   }

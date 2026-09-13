@@ -250,10 +250,10 @@ test("safe config access rejects symlinked parents and non-sensitive final symli
     await mkdir(home);
     await mkdir(external);
     await writeFile(join(external, "auth.json"), "{}\n", { mode: 0o600 });
-    await symlink(external, join(home, ".codex"), process.platform === "win32" ? "junction" : "dir");
+    await symlink(external, join(home, ".pi"), process.platform === "win32" ? "junction" : "dir");
 
     await assert.rejects(
-      writeJson(join(home, ".codex", "auth.json"), { changed: true }, {
+      writeJson(join(home, ".pi", "auth.json"), { changed: true }, {
         sensitive: true,
         safeRoot: home
       }),

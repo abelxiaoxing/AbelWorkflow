@@ -5,7 +5,6 @@
 *.log
 */node_modules/
 */tmp/
-skills/dev-browser/dist/
 *cache*/
 */dist/
 */build/

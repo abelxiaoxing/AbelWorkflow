@@ -8,6 +8,10 @@ import {
   parsePiModelIds,
   resolveExistingPiApiConfig
 } from "../lib/providers/pi.mjs";
+import {
+  promptBaseUrlOptions,
+  resolvePromptedBaseUrl
+} from "../lib/providers/url.mjs";
 
 test("parsePiModelIds normalizes comma and newline separated model ids", () => {
   assert.deepEqual(parsePiModelIds(" gpt-5.5,\ngpt-5.3-codex-spark,,gpt-5.5 "), [
@@ -103,6 +107,38 @@ test("getPiApiPromptOptions recommends Chat Completions before Responses", () =>
     defaultProvider: "abelworkflow",
     defaultModel: "relay-model"
   }).api, "openai-responses");
+});
+
+test("prompted Base URL options hint with placeholders instead of prefilling defaults", () => {
+  const existing = promptBaseUrlOptions({
+    message: "Codex Base URL",
+    existingValue: " https://existing.example/v1 ",
+    placeholder: "https://api.openai.com/v1",
+    normalize: normalizeOpenAiBaseUrl
+  });
+  const unset = promptBaseUrlOptions({
+    message: "Codex Base URL",
+    existingValue: "",
+    placeholder: "https://api.openai.com/v1",
+    normalize: normalizeOpenAiBaseUrl
+  });
+
+  assert.equal(existing.initialValue, "https://existing.example/v1");
+  assert.equal(existing.placeholder, "https://api.openai.com/v1");
+  assert.equal(existing.defaultValue, undefined);
+  assert.equal(unset.initialValue, undefined);
+  assert.equal(unset.placeholder, "https://api.openai.com/v1");
+  assert.equal(unset.defaultValue, "https://api.openai.com/v1");
+  assert.equal(unset.validate(""), undefined);
+  assert.match(unset.validate("ftp://invalid.example"), /HTTP\(S\).*URL/u);
+  assert.equal(
+    resolvePromptedBaseUrl("", {
+      existingValue: "",
+      placeholder: "https://api.openai.com/v1",
+      normalize: normalizeOpenAiBaseUrl
+    }),
+    "https://api.openai.com/v1"
+  );
 });
 
 test("stripJsonComments preserves string URLs and removes line comments", () => {

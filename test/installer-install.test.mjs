@@ -83,8 +83,8 @@ test("install no longer deploys global instructions or workflow commands", async
     for (const path of [
       join(paths.agentsDir, "AGENTS.md"),
       join(paths.agentsDir, "commands/example.md"),
-      join(paths.homeDir, ".claude/CLAUDE.md"),
-      join(paths.homeDir, ".codex/AGENTS.md"),
+      join(paths.homeDir, ".claude"),
+      join(paths.homeDir, ".codex"),
       join(paths.piAgentDir, "AGENTS.md")
     ]) await assert.rejects(lstat(path), { code: "ENOENT" });
   });
@@ -96,30 +96,27 @@ test("retired global instructions are cleaned by ownership while user files are 
     const original = "old workflow\n";
     const hash = hashBytes(Buffer.from(original));
     await writeFixtureFile(paths.agentsDir, "AGENTS.md", original);
-    const claudeTarget = join(paths.homeDir, ".claude/CLAUDE.md");
-    const codexTarget = join(paths.homeDir, ".codex/AGENTS.md");
+    const retiredTarget = join(paths.homeDir, ".claude/CLAUDE.md");
     const piTarget = join(paths.piAgentDir, "AGENTS.md");
-    await mkdir(join(claudeTarget, ".."), { recursive: true });
-    await symlink(sourcePath, claudeTarget, "file");
-    await writeFixtureFile(paths.homeDir, ".codex/AGENTS.md", "user instructions\n");
+    await mkdir(join(retiredTarget, ".."), { recursive: true });
+    await symlink(sourcePath, retiredTarget, "file");
     await writeFixtureFile(paths.piAgentDir, "AGENTS.md", "user modified copy\n");
     await writeInstallMetadata(paths, {
       schemaVersion: 2,
       packageVersion: "1.0.0",
       managedFiles: { "AGENTS.md": hash },
       linkedTargets: {
-        [claudeTarget]: { sourcePath, kind: "file", mode: "symlink", targetHash: hash },
+        [retiredTarget]: { sourcePath, kind: "file", mode: "symlink", targetHash: hash },
         [piTarget]: { sourcePath, kind: "file", mode: "copy", targetHash: hash }
       }
     });
 
     const report = await installWorkflow({ paths });
     assert.ok(report.removed.includes("AGENTS.md"));
-    assert.ok(report.removed.includes(claudeTarget));
+    assert.ok(report.removed.includes(retiredTarget));
     assert.deepEqual(report.conflicts, [piTarget]);
     await assert.rejects(lstat(sourcePath), { code: "ENOENT" });
-    await assert.rejects(lstat(claudeTarget), { code: "ENOENT" });
-    assert.equal(await readFile(codexTarget, "utf8"), "user instructions\n");
+    await assert.rejects(lstat(retiredTarget), { code: "ENOENT" });
     assert.equal(await readFile(piTarget, "utf8"), "user modified copy\n");
   });
 });
@@ -200,7 +197,7 @@ test("ensurePiExtensionsPresent deploys only Extensions and keeps its guard live
 
 test("ensurePiExtensionsPresent safely upgrades published legacy metadata", async () => {
   await withFixture(async ({ paths }) => {
-    const legacyTarget = join(paths.homeDir, ".codex", "AGENTS.md");
+    const legacyTarget = join(paths.piAgentDir, "AGENTS.md");
     await writeFixtureFile(paths.agentsDir, paths.installMetadataName, `${JSON.stringify({
       package: "abelworkflow",
       managedChildren: { extensions: ["legacy-extension.ts"] },
@@ -237,7 +234,6 @@ test("ensurePiExtensionsPresent replaces the removed directory extension with th
       packageVersion: "1.0.0",
       workflowInstalled: true,
       managedFiles: {},
-      managedCodexAgentFiles: {},
       linkedTargets: {
         [oldTarget]: { sourcePath: oldSource, kind: "dir", mode: "symlink" }
       }
@@ -262,9 +258,10 @@ test("ensurePiExtensionsPresent replaces the removed directory extension with th
   });
 });
 
-test("ensureSkillPresent syncs only the requested skill without links or other managed files", async () => {
+test("ensureSkillPresent syncs only the requested skill and links it for Pi", async () => {
   await withFixture(async ({ paths }) => {
     await writeFixtureFile(paths.agentsDir, "AGENTS.md", "existing policy\n");
+    const skillTarget = join(paths.piAgentDir, "skills/example");
 
     const result = await ensureSkillPresent(paths, "example");
 
@@ -273,7 +270,7 @@ test("ensureSkillPresent syncs only the requested skill without links or other m
       "# Example\n"
     );
     assert.deepEqual(result.created, ["skills/example/SKILL.md"]);
-    assert.deepEqual(result.linked, []);
+    assert.deepEqual(result.linked, [skillTarget]);
     assert.equal(await readFile(join(paths.agentsDir, "AGENTS.md"), "utf8"), "existing policy\n");
     await assert.rejects(
       stat(join(paths.agentsDir, "README.md")),
@@ -281,7 +278,7 @@ test("ensureSkillPresent syncs only the requested skill without links or other m
     );
     const metadata = await readInstallMetadata(paths);
     assert.deepEqual(Object.keys(metadata.managedFiles), ["skills/example/SKILL.md"]);
-    assert.deepEqual(metadata.linkedTargets, {});
+    assert.equal(metadata.linkedTargets[skillTarget].sourcePath, join(paths.agentsDir, "skills/example"));
   });
 });
 
@@ -358,6 +355,7 @@ test("ensureSkillPresent requires SKILL.md before copying other skill files", as
 
 test("ensureSkillPresent preserves metadata from a full install", async () => {
   await withFixture(async ({ paths }) => {
+    await ensureSkillPresent(paths, "example");
     await installWorkflow({ paths, force: false });
     const installed = await readInstallMetadata(paths);
 
@@ -365,7 +363,6 @@ test("ensureSkillPresent preserves metadata from a full install", async () => {
 
     assert.deepEqual(result.created, []);
     assert.deepEqual(result.updated, []);
-    assert.deepEqual(result.linked, []);
     assert.ok(result.unchanged.includes("skills/example/SKILL.md"));
     assert.deepEqual(await readInstallMetadata(paths), installed);
   });
@@ -373,6 +370,7 @@ test("ensureSkillPresent preserves metadata from a full install", async () => {
 
 test("ensureSkillPresent does not mark a partial package upgrade complete", async () => {
   await withFixture(async ({ paths }) => {
+    await ensureSkillPresent(paths, "example");
     await installWorkflow({ paths, force: false });
     await writePackageFixture(paths.packageRoot, { version: "2.0.0" });
     await writeFixtureFile(paths.packageRoot, "skills/example/SKILL.md", "# Example v2\n");
@@ -398,13 +396,68 @@ test("concurrent skill syncs preserve both ownership records", async () => {
     ]);
 
     const metadata = await readInstallMetadata(paths);
+    const alphaTarget = join(paths.piAgentDir, "skills/alpha");
+    const betaTarget = join(paths.piAgentDir, "skills/beta");
     assert.equal(Object.hasOwn(metadata.managedFiles, "skills/alpha/SKILL.md"), true);
     assert.equal(Object.hasOwn(metadata.managedFiles, "skills/beta/SKILL.md"), true);
+    assert.equal(metadata.linkedTargets[alphaTarget].sourcePath, join(paths.agentsDir, "skills/alpha"));
+    assert.equal(metadata.linkedTargets[betaTarget].sourcePath, join(paths.agentsDir, "skills/beta"));
+    assert.equal((await lstat(alphaTarget)).isSymbolicLink(), true);
+    assert.equal((await lstat(betaTarget)).isSymbolicLink(), true);
+  });
+});
+
+test("sequential skill installs keep every selected Pi skill link", async () => {
+  await withFixture(async ({ paths }) => {
+    await writeFixtureFile(paths.packageRoot, "skills/alpha/SKILL.md", "# Alpha\n");
+    await writeFixtureFile(paths.packageRoot, "skills/beta/SKILL.md", "# Beta\n");
+    const alphaTarget = join(paths.piAgentDir, "skills/alpha");
+    const betaTarget = join(paths.piAgentDir, "skills/beta");
+
+    await ensureSkillPresent(paths, "alpha");
+    await ensureSkillPresent(paths, "beta");
+
+    const afterSkills = await readInstallMetadata(paths);
+    assert.equal(afterSkills.linkedTargets[alphaTarget].sourcePath, join(paths.agentsDir, "skills/alpha"));
+    assert.equal(afterSkills.linkedTargets[betaTarget].sourcePath, join(paths.agentsDir, "skills/beta"));
+    assert.equal((await lstat(alphaTarget)).isSymbolicLink(), true);
+    assert.equal((await lstat(betaTarget)).isSymbolicLink(), true);
+
+    await installWorkflow({ paths, force: false });
+    const afterInstall = await readInstallMetadata(paths);
+    assert.equal(afterInstall.linkedTargets[alphaTarget].sourcePath, join(paths.agentsDir, "skills/alpha"));
+    assert.equal(afterInstall.linkedTargets[betaTarget].sourcePath, join(paths.agentsDir, "skills/beta"));
+    assert.equal((await lstat(alphaTarget)).isSymbolicLink(), true);
+    assert.equal((await lstat(betaTarget)).isSymbolicLink(), true);
+  });
+});
+
+test("install restores a missing Pi skill link from managed files", async () => {
+  await withFixture(async ({ paths }) => {
+    await writeFixtureFile(paths.packageRoot, "skills/alpha/SKILL.md", "# Alpha\n");
+    await writeFixtureFile(paths.packageRoot, "skills/beta/SKILL.md", "# Beta\n");
+    const alphaTarget = join(paths.piAgentDir, "skills/alpha");
+    const betaTarget = join(paths.piAgentDir, "skills/beta");
+    await ensureSkillPresent(paths, "alpha");
+    await ensureSkillPresent(paths, "beta");
+    await rm(alphaTarget, { recursive: true, force: true });
+    const metadata = await readInstallMetadata(paths);
+    delete metadata.linkedTargets[alphaTarget];
+    await writeInstallMetadata(paths, metadata);
+
+    await installWorkflow({ paths, force: false });
+
+    const restored = await readInstallMetadata(paths);
+    assert.equal(restored.linkedTargets[alphaTarget].sourcePath, join(paths.agentsDir, "skills/alpha"));
+    assert.equal(restored.linkedTargets[betaTarget].sourcePath, join(paths.agentsDir, "skills/beta"));
+    assert.equal((await lstat(alphaTarget)).isSymbolicLink(), true);
+    assert.equal((await lstat(betaTarget)).isSymbolicLink(), true);
   });
 });
 
 test("ensureSkillPresent revokes completion when the requested skill conflicts", async () => {
   await withFixture(async ({ paths }) => {
+    await ensureSkillPresent(paths, "example");
     await installWorkflow({ paths, force: false });
     const skillPath = join(paths.agentsDir, "skills/example/SKILL.md");
     await writeFile(skillPath, "# User modified\n", "utf8");
@@ -421,7 +474,7 @@ test("ensureSkillPresent revokes completion when the requested skill conflicts",
 test("ensureSkillPresent removes stale files only within the requested skill", async () => {
   await withFixture(async ({ paths }) => {
     await writeFixtureFile(paths.packageRoot, "skills/example/stale.txt", "stale\n");
-    await installWorkflow({ paths, force: false });
+    await ensureSkillPresent(paths, "example");
     await rm(join(paths.packageRoot, "skills/example/stale.txt"));
 
     const result = await ensureSkillPresent(paths, "example");
@@ -449,9 +502,19 @@ test("ensureSkillPresent rejects the removed agentsDir string overload", async (
   });
 });
 
+test("cadence-owned skills stay local and are not linked to Pi", async () => {
+  await withFixture(async ({ paths }) => {
+    await writeFixtureFile(paths.packageRoot, "skills/grok-search/SKILL.md", "# Grok\n");
+    const result = await ensureSkillPresent(paths, "grok-search");
+    assert.deepEqual(result.created, ["skills/grok-search/SKILL.md"]);
+    assert.deepEqual(result.linked, []);
+    await assert.rejects(stat(join(paths.piAgentDir, "skills/grok-search")), (error) => error.code === "ENOENT");
+  });
+});
+
 test("failed link phase writes only incomplete metadata", async () => {
   await withFixture(async ({ paths }) => {
-    await writeFixtureFile(paths.homeDir, ".claude/skills", "blocking file\n");
+    await writeFixtureFile(paths.homeDir, ".pi/agent/extensions", "blocking file\n");
 
     await assert.rejects(installWorkflow({
       paths,
@@ -469,29 +532,32 @@ test("a mid-provider link failure records links created before the error", {
   skip: process.platform === "win32"
 }, async () => {
   await withFixture(async ({ paths }) => {
-    const commandsDir = join(paths.homeDir, ".codex", "skills");
-    const agentsTarget = join(paths.homeDir, ".claude", "skills/example");
-    await mkdir(commandsDir, { recursive: true });
-    await chmod(commandsDir, 0o500);
+    const skillTarget = join(paths.homeDir, ".pi", "agent", "skills/example");
+    await ensureSkillPresent(paths, "example");
+    const extensionsDir = join(paths.homeDir, ".pi", "agent", "extensions");
+    await rm(extensionsDir, { recursive: true, force: true });
+    await mkdir(extensionsDir, { recursive: true });
+    await chmod(extensionsDir, 0o500);
     try {
       await assert.rejects(installWorkflow({ paths, force: false }), (error) => error?.code === "EACCES");
     } finally {
-      await chmod(commandsDir, 0o700);
+      await chmod(extensionsDir, 0o700);
     }
 
     const metadata = await readInstallMetadata(paths);
     assert.equal(Object.hasOwn(metadata, "workflowInstalled"), false);
-    assert.equal(metadata.linkedTargets[agentsTarget].sourcePath, join(paths.agentsDir, "skills/example"));
-    assert.equal((await stat(agentsTarget)).isDirectory(), true);
+    assert.equal(metadata.linkedTargets[skillTarget].sourcePath, join(paths.agentsDir, "skills/example"));
+    assert.equal((await stat(skillTarget)).isDirectory(), true);
   });
 });
 
 test("a thrown link conflict revokes completion from an earlier install", async () => {
   await withFixture(async ({ paths }) => {
+    await ensureSkillPresent(paths, "example");
     await installWorkflow({ paths, force: false });
-    const commandsDir = join(paths.homeDir, ".claude/skills");
-    await rm(commandsDir, { recursive: true, force: true });
-    await writeFixtureFile(paths.homeDir, ".claude/skills", "blocking file\n");
+    const skillsDir = join(paths.homeDir, ".pi/agent/skills");
+    await rm(skillsDir, { recursive: true, force: true });
+    await writeFixtureFile(paths.homeDir, ".pi/agent/skills", "blocking file\n");
 
     await assert.rejects(installWorkflow({ paths, force: false }), /conflict/u);
 
@@ -503,6 +569,7 @@ test("an asset write failure revokes completion from an earlier install", {
   skip: process.platform === "win32"
 }, async () => {
   await withFixture(async ({ paths }) => {
+    await ensureSkillPresent(paths, "example");
     await installWorkflow({ paths, force: false });
     const commandsDir = join(paths.agentsDir, "skills/example");
     await writeFixtureFile(paths.packageRoot, "skills/example/SKILL.md", "# init v2\n");
@@ -519,6 +586,7 @@ test("an asset write failure revokes completion from an earlier install", {
 
 test("asset preflight failures revoke completion for full and partial sync", async () => {
   await withFixture(async ({ root, paths }) => {
+    await ensureSkillPresent(paths, "example");
     await installWorkflow({ paths, force: false });
     const skillsDir = join(paths.agentsDir, "skills");
     const outside = join(root, "outside");
@@ -570,7 +638,8 @@ test("a later conflict revokes previously complete install metadata", async () =
 
 test("a provider link conflict also revokes previously complete install metadata", async () => {
   await withFixture(async ({ paths }) => {
-    const target = join(paths.homeDir, ".codex", "skills/example");
+    const target = join(paths.homeDir, ".pi", "agent", "skills/example");
+    await ensureSkillPresent(paths, "example");
     await installWorkflow({ paths, force: false });
     await rm(target);
     await writeFixtureFile(target, "", "user provider policy\n");

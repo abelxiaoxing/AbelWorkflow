@@ -91,9 +91,9 @@ test("asset sync copies immutable templates and never manages user state", async
     assert.equal(await readFile(join(paths.agentsDir, ".skill-lock.json"), "utf8"), "{\"user\":true}\n");
     assert.equal(await readFile(join(paths.agentsDir, "skills/user/SKILL.md"), "utf8"), "# User\n");
     assert.equal(await readFile(join(paths.agentsDir, ".gitignore"), "utf8"), "tmp/\n");
-    assert.equal(
-      await readFile(join(paths.agentsDir, "skills/example/.gitignore"), "utf8"),
-      ".env\n"
+    await assert.rejects(
+      readFile(join(paths.agentsDir, "skills/example/.gitignore")),
+      (error) => error.code === "ENOENT"
     );
     assert.equal(
       await readFile(join(paths.agentsDir, "extensions/gpt-responses-compat.ts"), "utf8"),
@@ -104,49 +104,26 @@ test("asset sync copies immutable templates and never manages user state", async
       (error) => error.code === "ENOENT"
     );
     assert.equal(Object.hasOwn(result.managedFiles, ".skill-lock.json"), false);
+    assert.equal(Object.hasOwn(result.managedFiles, "skills/example/SKILL.md"), false);
     assert.equal(Object.hasOwn(result.managedFiles, "extensions/gpt-responses-compat.ts"), true);
     assert.ok(result.report.created.includes(".gitignore"));
   });
 });
 
-test("dev-browser deploys only its published runtime files", async () => {
+test("skill dist artifacts are not deployed", async () => {
   await withFixture(async ({ paths }) => {
-    const included = [
-      "skills/dev-browser/SKILL.md",
-      "skills/dev-browser/dist/scripts/start.js",
-      "skills/dev-browser/package-lock.json",
-      "skills/dev-browser/package.json",
-      "skills/dev-browser/references/commands.md"
-    ];
-    const excluded = [
-      "skills/example/dist/cache.js",
-      "skills/dev-browser/profiles/session.json",
-      "skills/dev-browser/scripts/start.ts",
-      "skills/dev-browser/src/index.ts",
-      "skills/dev-browser/src/index.test.ts",
-      "skills/dev-browser/tmp/script.mjs",
-      "skills/dev-browser/tsconfig.json",
-      "skills/dev-browser/vitest.config.ts"
-    ];
-    for (const relativePath of [...included, ...excluded]) {
-      await writeFixtureFile(paths.packageRoot, relativePath, "fixture\n");
-    }
+    await writeFixtureFile(paths.packageRoot, "skills/example/dist/cache.js", "fixture\n");
 
     const result = await syncManagedFiles({
-      paths
+      paths,
+      pathPrefix: "skills/example/"
     });
 
-    for (const relativePath of included) {
-      assert.equal(await readFile(join(paths.agentsDir, relativePath), "utf8"), "fixture\n");
-      assert.match(result.managedFiles[relativePath], /^[a-f0-9]{64}$/u);
-    }
-    for (const relativePath of excluded) {
-      await assert.rejects(
-        readFile(join(paths.agentsDir, relativePath)),
-        (error) => error.code === "ENOENT"
-      );
-      assert.equal(Object.hasOwn(result.managedFiles, relativePath), false);
-    }
+    await assert.rejects(
+      readFile(join(paths.agentsDir, "skills/example/dist/cache.js")),
+      (error) => error.code === "ENOENT"
+    );
+    assert.equal(Object.hasOwn(result.managedFiles, "skills/example/dist/cache.js"), false);
   });
 });
 
@@ -200,7 +177,7 @@ test("asset sync preflights every selected manifest ancestor before deployment w
       process.platform === "win32" ? "junction" : "dir"
     );
 
-    await assert.rejects(syncManagedFiles({ paths }), /Invalid managed file path/u);
+    await assert.rejects(syncManagedFiles({ paths, pathPrefix: "skills/example/" }), /Invalid managed file path/u);
 
     for (const relativePath of [".gitignore", "README.md", "skills/extra/notes.md"]) {
       await assert.rejects(
@@ -217,9 +194,11 @@ test("asset sync preflights every selected manifest ancestor before deployment w
 
 test("partial sync backs up and updates only changed files", async () => {
   await withFixture(async ({ paths }) => {
-    const first = await syncManagedFiles({ paths });
+    const first = await syncManagedFiles({ paths, pathPrefix: "skills/extra/" });
     await persistSyncMetadata(paths, first);
     const unchangedPath = join(paths.agentsDir, "skills/extra", "notes.md");
+    const second = await syncManagedFiles({ paths });
+    await persistSyncMetadata(paths, second);
     const changedPath = join(paths.agentsDir, "README.md");
     const fixedTime = new Date("2020-01-01T00:00:00.000Z");
     await utimes(unchangedPath, fixedTime, fixedTime);
@@ -402,7 +381,7 @@ test("removed managed files are deleted only when unchanged or forced", async ()
   await withFixture(async ({ paths }) => {
     const commandPath = join(paths.agentsDir, "skills/extra", "notes.md");
     const sourceCommandPath = join(paths.packageRoot, "skills/extra", "notes.md");
-    const first = await syncManagedFiles({ paths });
+    const first = await syncManagedFiles({ paths, pathPrefix: "skills/extra/" });
     await persistSyncMetadata(paths, first);
     await rm(sourceCommandPath);
 
@@ -434,8 +413,13 @@ test("removed managed files are deleted only when unchanged or forced", async ()
 
 test("pathPrefix syncs and prunes only matching managed files", async () => {
   await withFixture(async ({ paths }) => {
-    const first = await syncManagedFiles({ paths });
-    await persistSyncMetadata(paths, first);
+    const first = await syncManagedFiles({ paths, pathPrefix: "skills/extra/" });
+    const example = await syncManagedFiles({ paths, pathPrefix: "skills/example/" });
+    await persistSyncMetadata(paths, {
+      ...example,
+      previousMetadata: first.previousMetadata,
+      managedFiles: { ...first.managedFiles, ...example.managedFiles }
+    });
     await rm(join(paths.packageRoot, "skills/extra/notes.md"));
     await writeFixtureFile(paths.packageRoot, "skills/example/SKILL.md", "# Example v2\n");
 
@@ -452,8 +436,8 @@ test("pathPrefix syncs and prunes only matching managed files", async () => {
       "# init\n"
     );
     assert.ok(Object.hasOwn(result.managedFiles, "skills/extra/notes.md"));
-    assert.ok(Object.hasOwn(result.managedFiles, "README.md"));
-    assert.equal(result.managedFiles[".gitignore"], first.managedFiles[".gitignore"]);
+    assert.ok(Object.hasOwn(result.managedFiles, "skills/example/SKILL.md"));
+    assert.equal(result.managedFiles[".gitignore"], example.managedFiles[".gitignore"]);
   });
 });
 
@@ -461,7 +445,7 @@ test("force preserves an obstructing directory at a stale managed file path and 
   await withFixture(async ({ paths }) => {
     const relativePath = "skills/extra/notes.md";
     const targetPath = join(paths.agentsDir, relativePath);
-    const first = await syncManagedFiles({ paths });
+    const first = await syncManagedFiles({ paths, pathPrefix: "skills/extra/" });
     await persistSyncMetadata(paths, first);
     await rm(targetPath);
     await mkdir(targetPath, { recursive: true });
