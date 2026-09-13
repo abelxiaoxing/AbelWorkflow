@@ -1,6 +1,6 @@
 {
   "name": "abelworkflow",
-  "version": "1.2.4",
+  "version": "1.3.0",
   "description": "Install AbelWorkflow into ~/.agents and configure Claude, Codex, and Pi.",
   "type": "module",
   "scripts": {
