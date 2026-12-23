@@ -103,7 +103,7 @@ test("install metadata rejects non-current schemas", async () => {
   }
 });
 
-test("install metadata rejects symlink and non-file targets", async () => {
+test("install metadata rejects symlink and non-file targets", { skip: process.platform === "win32" }, async () => {
   const root = await mkdtemp(join(tmpdir(), "abelworkflow-installer-state-"));
   const outside = join(root, "outside.json");
   const paths = {

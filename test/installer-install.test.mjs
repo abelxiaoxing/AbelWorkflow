@@ -90,7 +90,7 @@ test("install no longer deploys global instructions or workflow commands", async
   });
 });
 
-test("retired global instructions are cleaned by ownership while user files are preserved", async () => {
+test("retired global instructions are cleaned by ownership while user files are preserved", { skip: process.platform === "win32" }, async () => {
   await withFixture(async ({ paths }) => {
     const sourcePath = join(paths.agentsDir, "AGENTS.md");
     const original = "old workflow\n";

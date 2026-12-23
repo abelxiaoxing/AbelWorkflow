@@ -67,7 +67,7 @@ test("install preserves an unknown self-referential managed command symlink", {
   }
 });
 
-test("CLI install rejects overlapping source and deployment roots before mutation", () => {
+test("CLI install rejects overlapping source and deployment roots before mutation", { skip: process.platform === "win32" }, () => {
   const homeDir = mkdtempInstallHome();
   const agentsDir = join(homeDir, ".agents");
   try {

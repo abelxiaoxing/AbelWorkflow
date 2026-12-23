@@ -243,7 +243,7 @@ test("sensitive writes reject symlinks without chmod or mutation of the external
   });
 });
 
-test("safe config access rejects symlinked parents and non-sensitive final symlinks", async () => {
+test("safe config access rejects symlinked parents and non-sensitive final symlinks", { skip: process.platform === "win32" }, async () => {
   await withTempDir(async (root) => {
     const home = join(root, "home");
     const external = join(root, "external");

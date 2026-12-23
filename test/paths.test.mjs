@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, relative, resolve, win32 } from "node:path";
+import { join, posix, relative, resolve, win32 } from "node:path";
 import test from "node:test";
 
 import { containsPath, createPaths, getPlatform, isWindows, pathToLabel } from "../lib/paths.mjs";
@@ -71,10 +71,10 @@ test("platform helpers use explicit dependency injection", () => {
 test("pathToLabel only labels the home directory and its descendants", () => {
   const homeDir = "/home/user";
 
-  assert.equal(pathToLabel(homeDir, homeDir), "~");
-  assert.equal(pathToLabel("/home/user/projects/app", homeDir), "~/projects/app");
-  assert.equal(pathToLabel("/home/user2/projects", homeDir), "/home/user2/projects");
-  assert.equal(pathToLabel("/srv/home/user/projects", homeDir), "/srv/home/user/projects");
+  assert.equal(pathToLabel(homeDir, homeDir, posix), "~");
+  assert.equal(pathToLabel("/home/user/projects/app", homeDir, posix), "~/projects/app");
+  assert.equal(pathToLabel("/home/user2/projects", homeDir, posix), "/home/user2/projects");
+  assert.equal(pathToLabel("/srv/home/user/projects", homeDir, posix), "/srv/home/user/projects");
 });
 
 test("pathToLabel supports Windows path-segment semantics", () => {
