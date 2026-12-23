@@ -48,6 +48,7 @@ test("README states precise Provider ownership", () => {
   assert.match(readme, /Claude.*`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`.*`API_TIMEOUT_MS`/su);
   assert.match(readme, /Claude.*`ANTHROPIC_AUTH_TOKEN`.*(?:删除|清理)/su);
   assert.match(readme, /Codex.*`approval_policy = "never"`.*`sandbox_mode = "danger-full-access"`.*完全权限/su);
+  assert.match(readme, /Codex.*默认模型 `model`.*subagents.*继承/su);
   assert.match(readme, /Codex.*`OPENAI_API_KEY`/su);
   assert.match(readme, /Codex.*`auth_mode`.*`preferred_auth_method`.*`temp_env_key`.*API Key.*`auth\.json`.*旧登录认证/su);
   assert.match(readme, /Codex.*最新稳定版.*`responses_websockets`.*`responses_websockets_v2`/su);

@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { chmod, lstat, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import test from "node:test";
 
 import {
@@ -67,8 +68,10 @@ async function withCodexConfigureFixture(run) {
   }
 }
 
-function codexPromptFixture() {
+function codexPromptFixture({ model = "gpt-6.1-sol" } = {}) {
+  const seenPrompts = [];
   return {
+    seenPrompts,
     promptApi: {
       assertNotCancelled: () => {},
       confirmOrCancel: async () => true,
@@ -76,14 +79,66 @@ function codexPromptFixture() {
     },
     runtime: {
       log: { message: () => {}, step: () => {}, warn: () => {} },
-      text: async ({ validate }) => {
-        const value = "https://new.example/v1";
-        assert.equal(validate(value), undefined);
-        return value;
+      text: async (options) => {
+        seenPrompts.push(options);
+        if (options.message === "Codex Base URL") {
+          const value = "https://new.example/v1";
+          assert.equal(options.validate(value), undefined);
+          return value;
+        }
+        if (options.message === "Codex 默认模型") {
+          assert.equal(options.validate(""), "模型不能为空");
+          assert.equal(options.validate("   "), "模型不能为空");
+          assert.equal(options.validate(model), undefined);
+          return model;
+        }
+        throw new Error(`Unexpected text prompt: ${options.message}`);
       }
     }
   };
 }
+
+test("Codex configure prompts for a required empty default model on fresh config and writes it", async () => {
+  const root = await mkdtemp(join(tmpdir(), "abelworkflow-codex-fresh-"));
+  const paths = {
+    homeDir: join(root, "home"),
+    codexConfigPath: join(root, "home", ".codex", "config.toml"),
+    codexAuthPath: join(root, "home", ".codex", "auth.json"),
+    codexTemplateConfigPath,
+    codexTemplateAgentsPath: fileURLToPath(new URL("../lib/templates/codex/agents", import.meta.url))
+  };
+  try {
+    const { promptApi, runtime, seenPrompts } = codexPromptFixture({ model: "gpt-user-choice" });
+    await configureCodexApi(paths, promptApi, {}, runtime);
+
+    const modelPrompt = seenPrompts.find((entry) => entry.message === "Codex 默认模型");
+    assert.ok(modelPrompt);
+    assert.equal(modelPrompt.initialValue, undefined);
+
+    const writtenConfig = await readFile(paths.codexConfigPath, "utf8");
+    assert.match(writtenConfig, /^model = "gpt-user-choice"$/mu);
+    const deployedWorker = await readFile(join(paths.homeDir, ".codex", "agents", "worker.toml"), "utf8");
+    assert.doesNotMatch(deployedWorker, /^\s*model\s*=/mu);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("Codex configure prefills existing model and updates it when changed", async () => {
+  await withCodexConfigureFixture(async ({ paths }) => {
+    await writeFixtureFile(
+      paths.homeDir,
+      ".codex/config.toml",
+      `model = "old-default"\n[model_providers.abelworkflow]\nname = "AbelWorkflow"\nbase_url = "https://old.example/v1"\n`
+    );
+    const { promptApi, runtime, seenPrompts } = codexPromptFixture({ model: "new-default" });
+    await configureCodexApi(paths, promptApi, {}, runtime);
+
+    const modelPrompt = seenPrompts.find((entry) => entry.message === "Codex 默认模型");
+    assert.equal(modelPrompt.initialValue, "old-default");
+    assert.match(await readFile(paths.codexConfigPath, "utf8"), /^model = "new-default"$/mu);
+  });
+});
 
 test("Codex guard failure after prompts prevents configuration and agent mutations", async () => {
   await withCodexConfigureFixture(async ({ paths, originalConfig, originalAuth, originalAgent }) => {
@@ -122,7 +177,9 @@ test("Codex checks the guard again after persistence and before agent deployment
     }, runtime), /deployment root changed/u);
 
     assert.equal(guardCalls, 2);
-    assert.match(await readFile(paths.codexConfigPath, "utf8"), /base_url = "https:\/\/new\.example\/v1"/u);
+    const updatedConfig = await readFile(paths.codexConfigPath, "utf8");
+    assert.match(updatedConfig, /base_url = "https:\/\/new\.example\/v1"/u);
+    assert.match(updatedConfig, /^model = "gpt-6\.1-sol"$/mu);
     assert.deepEqual(JSON.parse(await readFile(paths.codexAuthPath, "utf8")), {
       OPENAI_API_KEY: "new-key",
       auth_mode: "apikey"

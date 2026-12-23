@@ -3,6 +3,7 @@ import test from "node:test";
 
 import {
   parseToml,
+  removeEmptyTomlSection,
   removeTomlSectionField,
   updateTomlSectionFields,
   updateTopLevelTomlField
@@ -104,4 +105,37 @@ test("inline table edits preserve unrelated literals", () => {
     multi_agent: true,
     guardian_approval: true
   });
+});
+
+test("removeEmptyTomlSection removes empty tables while preserving comments and non-empty tables", () => {
+  const middle = `model = "gpt-test"
+
+[agents]
+
+[features]
+
+[model_providers.abelworkflow]
+name = "AbelWorkflow"
+`;
+  let cleaned = removeEmptyTomlSection(middle, "agents");
+  cleaned = removeEmptyTomlSection(cleaned, "features");
+  assert.equal(cleaned, `model = "gpt-test"\n\n[model_providers.abelworkflow]\nname = "AbelWorkflow"\n`);
+
+  const trailing = `model = "gpt-test"\n\n[features]\n`;
+  assert.equal(removeEmptyTomlSection(trailing, "features"), `model = "gpt-test"\n`);
+
+  const commented = `model = "gpt-test"\n\n[features]\n# keep note\n`;
+  assert.equal(removeEmptyTomlSection(commented, "features"), commented);
+
+  const headerCommented = `model = "gpt-test"\n\n[features] # keep header\n`;
+  assert.equal(removeEmptyTomlSection(headerCommented, "features"), headerCommented);
+
+  const nonEmpty = `[features]\nfast_mode = true\n`;
+  assert.equal(removeEmptyTomlSection(nonEmpty, "features"), nonEmpty);
+
+  const inlineEmpty = `model = "gpt-test"\nfeatures = { }\n`;
+  assert.equal(removeEmptyTomlSection(inlineEmpty, "features"), `model = "gpt-test"\n`);
+
+  const inlineCommented = `model = "gpt-test"\nfeatures = { } # keep\n`;
+  assert.equal(removeEmptyTomlSection(inlineCommented, "features"), inlineCommented);
 });
