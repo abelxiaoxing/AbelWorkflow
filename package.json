@@ -37,6 +37,10 @@
   },
   "packageManager": "npm@10.9.2",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/abelxiaoxing/AbelWorkflow.git"
+  },
   "devDependencies": {
     "@earendil-works/pi-coding-agent": "0.85.1",
     "@types/node": "22.20.1",
