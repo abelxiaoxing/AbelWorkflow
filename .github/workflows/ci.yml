@@ -28,6 +28,9 @@ jobs:
           node-version: ${{ matrix['node-version'] }}
           cache: npm
           cache-dependency-path: package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
       - run: npm ci
       - run: npm run check
       - if: matrix.pack
